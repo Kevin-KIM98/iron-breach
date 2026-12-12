@@ -24,6 +24,12 @@ function check(name, cond, info = '') {
   if (cond) { pass++; console.log('  ✔', name); }
   else { fail++; console.log('  ✘', name, info); }
 }
+// 한 방 격파(쉬운 난이도)를 잠깐 끄고 원래 피해 계산(면별 배수·업그레이드·치명타)을 확인할 때 쓴다
+function rawDamage(fn) {
+  const keep = CONFIG.oneShot.enabled;
+  CONFIG.oneShot.enabled = false;
+  try { return fn(); } finally { CONFIG.oneShot.enabled = keep; }
+}
 function run(world, input, seconds) {
   const n = Math.round(seconds / DT);
   for (let i = 0; i < n; i++) stepWorld(world, typeof input === 'function' ? input(i) : input, DT);
@@ -329,7 +335,7 @@ console.log('\n[M2 적 AI]');
   const d1 = difficulty(1), d15 = difficulty(15);
   const D = CONFIG.difficulty;
   check(`난이도: 조준 오차 ${D.aimErrStart}° → ${D.aimErrEnd}°, 반응 ${D.reactStart} → ${D.reactEnd}초`, Math.abs(d1.aimErr - D.aimErrStart) < 1e-9 && Math.abs(d15.aimErr - D.aimErrEnd) < 1e-9 && Math.abs(d1.react - D.reactStart) < 1e-9 && Math.abs(d15.react - D.reactEnd) < 1e-9 && d15.aimErr < d1.aimErr);
-  check('난이도: 예측 조준 0% → 50%(5) → 80%(10)', difficulty(4).lead === 0 && difficulty(5).lead === 0.5 && difficulty(10).lead === 0.8);
+  check('난이도: 예측 조준 0% → 30%(웨이브 6) → 60%(웨이브 11)', difficulty(5).lead === 0 && difficulty(6).lead === 0.3 && difficulty(10).lead === 0.3 && difficulty(11).lead === 0.6 && difficulty(15).lead === 0.6);
 }
 
 {
@@ -359,12 +365,12 @@ console.log('\n[M2 웨이브]');
   for (let n = 1; n <= 15; n++) {
     const q = composeWave(n, rng);
     if (isBossWave(n)) continue;          // 보스 웨이브는 구성이 다르다 (M3 보스 테스트에서 확인)
-    if (q.length !== Math.round(4 + 1.6 * n)) ok = false;
+    if (q.length !== 3 + n || q.length !== waveCount(n)) ok = false;
     if (n < 4 && q.includes('heavy')) rule = false;
     if (n < 3 && q.includes('atgun')) rule = false;
     if (n < 6 && q.includes('drone')) rule = false;
   }
-  check('웨이브 n의 적 수 = 4 + 1.6×n (보스 웨이브 제외)', ok);
+  check('웨이브 n의 적 수 = 3 + n (보스 웨이브 제외) — 쉬운 난이도', ok && waveCount(1) === 4 && waveCount(14) === 17);
   check('중전차는 4, 대전차포는 3, 드론은 6웨이브부터 나온다', rule);
 }
 {
@@ -373,7 +379,7 @@ console.log('\n[M2 웨이브]');
   w.wave.n = 13; w.wave.timer = 0;
   let maxField = 0;
   runLog(w, {}, 60, () => { maxField = Math.max(maxField, fieldCount(w)); });
-  check('필드의 적은 동시에 16을 넘지 않는다', maxField <= 16 && maxField >= 10, `최대 ${maxField}`);
+  check(`필드의 적은 동시에 ${CONFIG.waves.maxField}대를 넘지 않는다 (꽉 찰 때까지는 보충된다)`, maxField <= CONFIG.waves.maxField && maxField >= CONFIG.waves.maxField - 2, `최대 ${maxField}`);
 }
 {
   const w = createWorld({ mode: 'waves' });
@@ -546,7 +552,7 @@ console.log('\n[M3 정비소]');
       const h = w.events.find(ev => ev.type === 'hit' && ev.byPlayer);
       return h ? h.dmg : -1;
     };
-    const d0 = sideHit(0), d1 = sideHit(1), d5 = sideHit(5);
+    const [d0, d1, d5] = rawDamage(() => [sideHit(0), sideHit(1), sideHit(5)]);
     check('포 강화: 실사격 피해 70 → 77 (1단계) → 105 (5단계)', d0 === 70 && d1 === 77 && d5 === 105, `${d0}, ${d1}, ${d5}`);
   }
   {
@@ -665,7 +671,7 @@ console.log('\n[M3 탱크 해금]');
     e.cfg = { ...e.cfg, maxSpeed: 0, turnRate: 0 }; e.def = { ...e.def, sight: 0 };
     const aim = [0, e.cfg.hull.y, 40];
     run(w, { aimPoint: aim }, 1.5); w.events = [];
-    run(w, { aimPoint: aim, fire: true }, DT); run(w, { aimPoint: aim }, 1);
+    rawDamage(() => { run(w, { aimPoint: aim, fire: true }, DT); run(w, { aimPoint: aim }, 1); });
     const h = w.events.find(ev => ev.type === 'hit' && ev.byPlayer);
     check('모놀리스의 포는 실제로 115 피해를 준다 (측면)', h && h.dmg === 115, `${h && h.dmg}`);
   }
@@ -689,9 +695,9 @@ console.log('\n[M3 보스 「요새전차」]');
       else if (bosses !== 0) only = false;
     }
     check('웨이브 5·10·15에만 보스 1대가 나온다 (나머지는 호위 주력 전차)', only);
-    check('호위 주력 전차 수 = 4 + n/2 (5웨이브 6대 · 10웨이브 9대 · 15웨이브 11대)',
-      composeWave(5, () => 0.5).length === 7 && composeWave(10, () => 0.5).length === 10 && composeWave(15, () => 0.5).length === 12
-      && escortCount(5) === 6 && escortCount(10) === 9 && escortCount(15) === 11);
+    check('호위 주력 전차 수 = 2 + n/3 (5웨이브 3대 · 10웨이브 5대 · 15웨이브 7대) — 쉬운 난이도',
+      composeWave(5, () => 0.5).length === 4 && composeWave(10, () => 0.5).length === 6 && composeWave(15, () => 0.5).length === 8
+      && escortCount(5) === 3 && escortCount(10) === 5 && escortCount(15) === 7);
   }
   // 빈 경기장에 보스 하나. still: 움직이지도 보지도 않는 과녁 상태
   const bossArena = (x, z, yaw, still = false) => {
@@ -704,8 +710,8 @@ console.log('\n[M3 보스 「요새전차」]');
   {
     const [w, b] = bossArena(0, 100, Math.PI);
     const parts = tankBoxes(b).map(x => x.part);
-    check('보스 체력 2500, 포탑 3개(주포탑 1 + 보조 2), 엔진 블록 1개',
-      b.hp === 2500 && b.maxHp === 2500 && b.subs.length === 2 && parts.filter(p => p === 'turret').length === 1
+    check('보스 체력 1200, 포탑 3개(주포탑 1 + 보조 2), 엔진 블록 1개',
+      b.hp === 1200 && b.maxHp === 1200 && b.subs.length === 2 && parts.filter(p => p === 'turret').length === 1
       && parts.filter(p => p === 'sub').length === 2 && parts.filter(p => p === 'engine').length === 1, parts.join(','));
     w.godMode = true;
     let vmax = 0;
@@ -721,9 +727,9 @@ console.log('\n[M3 보스 「요새전차」]');
       for (const e of w.events) if (e.type === 'fire' && e.id === b.id) shots[e.sub ?? 'main'].push([t, e.damage]);
       w.events.length = 0;
     });
-    check('포탑 3개가 각자 쏜다 (주포 피해 120, 보조 포탑 피해 30)',
+    check('포탑 3개가 각자 쏜다 (주포 피해 80, 보조 포탑 피해 20)',
       shots.main.length >= 3 && shots[0].length >= 3 && shots[1].length >= 3
-      && shots.main.every(([, d]) => d === 120) && [...shots[0], ...shots[1]].every(([, d]) => d === 30),
+      && shots.main.every(([, d]) => d === 80) && [...shots[0], ...shots[1]].every(([, d]) => d === 20),
       `주포 ${shots.main.length}발, 보조 ${shots[0].length}/${shots[1].length}발`);
     const gap = shots.main[1][0] - shots.main[0][0];
     check('보스 주포 장전 3.0초', Math.abs(gap - B.reload) < 0.1, `${gap.toFixed(2)}`);
@@ -794,13 +800,13 @@ console.log('\n[M3 보스 「요새전차」]');
     const side = shot(Math.PI / 2, (b) => [b.x, b.cfg.hull.y, b.z]);
     const eng = shot(0, (b) => { const e = engineBox(b); return [e.x, e.y, e.z]; });
     const rearHull = shot(0, (b) => [b.x + b.cfg.hull.w / 2 - 0.4, 0.6, b.z - b.cfg.hull.l / 2]);
-    check('보스 뒤쪽 엔진은 2배 피해 (측면 70 → 엔진 140)', side.dmg === 70 && eng.dmg === 140 && eng.part === 'engine' && eng.engine === true && eng.hp === 2500 - 140,
+    check('보스 뒤쪽 엔진은 2배 피해 (측면 70 → 엔진 140)', side.dmg === 70 && eng.dmg === 140 && eng.part === 'engine' && eng.engine === true && eng.hp === 1200 - 140,
       `측면 ${side.dmg}, 엔진 ${eng.dmg}(${eng.part})`);
     check('엔진을 벗어난 뒤쪽 차체는 보통 후면 피해 (1.5배 = 105)', rearHull.dmg === 105 && rearHull.part === 'hull', `${rearHull.dmg}(${rearHull.part})`);
   }
   {
     const [w, b] = bossArena(60, 60, 0, true);
-    applyDamage(w, b, 2499);
+    applyDamage(w, b, 1199);
     check('체력이 남아 있으면 보스는 죽지 않는다', b.alive && b.hp === 1);
     applyDamage(w, b, 1);
     const drop = w.scraps[w.scraps.length - 1];
@@ -840,7 +846,7 @@ console.log('\n[M3 보스 「요새전차」]');
       if (w.wave.n === 5) maxBoss = Math.max(maxBoss, w.enemies.filter(e => e.alive && e.enemyType === 'boss').length);
     });
     const ms = (performance.now() - t0) / steps;
-    check('웨이브 5에 보스 1대와 호위 6대가 실제로 나온다', bossSeen && maxBoss === 1 && escorts >= 6, `보스 ${maxBoss}, 호위 ${escorts}`);
+    check('웨이브 5에 보스 1대와 호위 주력 전차 3대가 실제로 나온다 (그때까지 나온 주력 전차는 3대 이상)', bossSeen && maxBoss === 1 && escorts >= escortCount(5) && escortCount(5) === 3, `보스 ${maxBoss}, 호위 ${escorts}`);
     check('보스를 격파하고 호위를 정리하면 웨이브 6으로 넘어간다 (7분 안)', bossDead && t6 !== null && w.unlocked.includes('light'), `보스 ${bossDead ? '격파' : '생존'}, 웨이브 ${w.wave.n}`);
     check('보스 웨이브 시뮬레이션 1스텝 평균 1.5ms 미만', ms < 1.5, `${ms.toFixed(3)}ms`);
   }
@@ -862,8 +868,8 @@ console.log('\n[M3 보스 「요새전차」]');
   }
 }
 
-console.log('\n[M4 치명타 · 엔진 손상]');
-{
+console.log('\n[M4 치명타 · 엔진 손상] (한 방 격파를 껐을 때의 규칙 — 켜 두면 적이 먼저 격파되어 나오지 않는다)');
+rawDamage(() => {
   const C = CONFIG.crit;
   // 적 한 대를 세워 두고, 지정한 면 바로 앞에서 내 철갑탄을 한 발 맞힌다. roll = 주사위 값(0~1) 고정
   const shotAt = (type, face, roll, opt = {}) => {
@@ -953,7 +959,7 @@ console.log('\n[M4 치명타 · 엔진 손상]');
     }
     check('후면 2000발 중 치명타 비율이 15% 근처 (12~18%)', crits / N > 0.12 && crits / N < 0.18, `${(crits / N * 100).toFixed(1)}%`);
   }
-}
+});
 
 console.log('\n[M4 사운드 — 사건 → 효과음 대응]');
 {
@@ -1108,6 +1114,100 @@ console.log('\n[M4 성능 표시 (?fps)]');
     && fpsLine({ fps: 60, worstMs: 17 }, { calls: P.maxCalls + 1, triangles: 1, particles: 1 }, P).warn
     && fpsLine({ fps: 60, worstMs: 17 }, { calls: 1, triangles: P.maxTriangles + 1, particles: 1 }, P).warn
     && fpsLine({ fps: 60, worstMs: 17 }, { calls: 1, triangles: 1, particles: P.maxParticles + 1 }, P).warn);
+}
+
+console.log('\n[쉬운 난이도 — 한 방 격파 · 낮춘 웨이브]');
+{
+  const O = CONFIG.oneShot;
+  check('한 방 격파가 켜져 있고 보스는 제외', O.enabled === true && O.boss === false);
+  // 적 한 대를 세워 두고 지정한 면 바로 앞에서 포탄 한 발. owner = 누가 쐈나
+  const shoot = (type, face, ammo = 'AP', owner = null, dmg = 45) => {
+    const w = arena(); w.godMode = true;
+    const e = spawnEnemy(w, type, 0, 40, 0);
+    e.def = { ...e.def, sight: 0 };
+    const h = e.cfg.hull, y = type === 'boss' ? 0.6 : 1.0;
+    const from = { rear: [[0, y, 40 - h.l / 2 - 2], [0, 0, 1]], front: [[0, y, 40 + h.l / 2 + 2], [0, 0, -1]], side: [[-(h.w / 2 + 2), y, 40], [1, 0, 0]] }[face];
+    w.events = [];
+    spawnShell(w, from[0], from[1], ammo, owner || w.player, dmg);
+    for (let i = 0; i < 4; i++) stepWorld(w, {}, DT);     // 고폭탄은 느려서 몇 스텝 걸린다
+    return { w, e, hit: w.events.find(v => v.type === 'hit' && v.id === e.id), dead: w.events.some(v => v.type === 'destroyed' && v.id === e.id) };
+  };
+  {
+    // 가장 약한 포(경전차 45)로 가장 단단한 면(정면 0.7배)을 맞혀도 격파
+    const all = ['scout', 'main', 'heavy', 'atgun'].map((t) => [t, shoot(t, 'front')]);
+    check('정찰·주력·중전차·대전차포: 정면에 한 발(피해 45짜리 포) 맞으면 바로 격파', all.every(([, r]) => r.hit && r.hit.oneShot && !r.e.alive && r.dead && r.e.hp === 0),
+      all.map(([t, r]) => `${t}:${r.e.hp}`).join(' '));
+    const hv = all[2][1];
+    check('피해 숫자는 남은 체력만큼 뜬다 (중전차 650)', hv.hit.dmg === 650, `${hv.hit && hv.hit.dmg}`);
+    const he = shoot('heavy', 'side', 'HE');
+    check('고폭탄 직격도 한 발에 격파', he.hit && !he.e.alive);
+    check('격파하면 스크랩이 떨어진다', hv.w.scraps.length === 1 && hv.w.scraps[0].amount === CONFIG.enemies.heavy.scrap);
+  }
+  {
+    const b = shoot('boss', 'side', 'AP', null, 70);
+    check('보스는 한 방에 죽지 않는다 (측면 70 피해만)', b.hit && !b.hit.oneShot && b.hit.dmg === 70 && b.e.alive && b.e.hp === CONFIG.enemies.boss.hp - 70, `${b.hit && b.hit.dmg}, hp ${b.e.hp}`);
+  }
+  {
+    // 비스듬히 맞아 튕기면(도탄) 그대로 피해 0
+    const w = arena(); w.godMode = true;
+    const e = spawnEnemy(w, 'main', 0, 40, 0); e.def = { ...e.def, sight: 0 };
+    const h = e.cfg.hull, d = [Math.sin(10 * DEG), 0, Math.cos(10 * DEG)];      // 옆면을 80° 로 스침 (면과 거의 나란히)
+    const hitAt = [-h.w / 2, 1.0, 40];
+    w.events = [];
+    spawnShell(w, [hitAt[0] - d[0] * 3, 1.0, hitAt[2] - d[2] * 3], d, 'AP', w.player, 70);
+    for (let i = 0; i < 4; i++) stepWorld(w, {}, DT);
+    check('도탄은 그대로 피해 0 (한 방 격파 아님)', w.events.some(v => v.type === 'ricochet' && v.id === e.id) && e.alive && e.hp === e.maxHp);
+  }
+  {
+    // 기관총·범위 피해·적의 포탄은 원래 숫자대로
+    const w = arena(); w.godMode = true;
+    const e = spawnEnemy(w, 'heavy', 0, 40, 0); e.def = { ...e.def, sight: 0 };
+    applyDamage(w, e, 50, w.player.id, [0, 1, 0]);
+    check('직격이 아닌 피해(기관총·범위)는 원래대로 깎인다', e.alive && e.hp === 600);
+    const p = w.player; p.x = 0; p.z = 0; p.yaw = 0;
+    const before = p.hp; w.godMode = false; w.events = [];
+    spawnShell(w, [0, 1.0, p.cfg.hull.l / 2 + 2], [0, 0, -1], 'AP', e, CONFIG.enemies.heavy.damage);
+    stepWorld(w, {}, DT);
+    check('나는 한 방에 죽지 않는다 (적 중전차 정면 한 발 = 50 × 0.7 = 35)', p.alive && before - p.hp === 35, `${before - p.hp}`);
+  }
+  {
+    const w = createWorld({ mode: 'range' });
+    const t = w.targets[0], hp0 = t.hp;
+    w.events = [];
+    spawnShell(w, [t.x - 6, 1.0, t.z], [1, 0, 0], 'AP', w.player, 70);
+    for (let i = 0; i < 5; i++) stepWorld(w, {}, DT);
+    const h = w.events.find(v => v.type === 'hit' && v.id === t.id);
+    check('사격장 표적은 한 방 격파 대상이 아니다 (피해 숫자 연습용)', !h || (!h.oneShot && t.hp === hp0 - h.dmg), `${h && h.dmg}`);
+  }
+  {
+    const E = CONFIG.enemies, W = CONFIG.waves, D = CONFIG.difficulty;
+    check('적 피해를 낮췄다 (정찰 15 · 주력 30 · 중전차 50 · 대전차포 60 · 드론 40 · 보스 80/20)',
+      E.scout.damage === 15 && E.main.damage === 30 && E.heavy.damage === 50 && E.atgun.damage === 60 && E.drone.damage === 40 && E.boss.damage === 80 && CONFIG.boss.sub.damage === 20
+      && enemyCfg('boss').damage === 80 && enemyCfg('atgun').damage === 60);
+    check('필드 동시 최대 10대, 조준 오차 10° → 4°, 반응 1.4 → 0.8초', W.maxField === 10 && D.aimErrStart === 10 && D.aimErrEnd === 4 && D.reactStart === 1.4 && D.reactEnd === 0.8);
+    // 15웨이브 전체 적 수: 예전 약 250대 → 지금 절반 이하
+    let total = 0;
+    for (let n = 1; n <= W.max; n++) total += composeWave(n, () => 0.5).length;
+    check('15웨이브 동안 나오는 적은 모두 150대 이하', total <= 150 && total >= 100, `${total}`);
+  }
+  {
+    // 실제 맵에서 가만히 서서 조준만 해도(자동 조준 없이 가장 가까운 적을 쏨) 웨이브 3까지 버틴다
+    const w = createWorld({ mode: 'waves' });
+    let maxField = 0;
+    const input = () => {
+      const p = w.player;
+      const alive = w.enemies.filter(e => e.alive);
+      maxField = Math.max(maxField, fieldCount(w));
+      let best = null, bd = 1e9;
+      for (const e of alive) { const d = Math.hypot(e.x - p.x, e.z - p.z); if (d < bd) { bd = d; best = e; } }
+      return best ? { aimPoint: [best.x, best.cfg.hull.y, best.z], fire: true, nextWave: true } : { nextWave: true };
+    };
+    const n = Math.round(240 / DT);
+    for (let i = 0; i < n && w.state === 'playing' && w.wave.n < 4; i++) stepWorld(w, input(), DT);
+    check('제자리에서 쏘기만 해도 웨이브 3을 넘긴다 (체력 절반 이상 남음)', w.state === 'playing' && w.wave.n >= 4 && w.player.hp >= w.player.maxHp * 0.5,
+      `웨이브 ${w.wave.n}, 체력 ${Math.round(w.player.hp)}/${w.player.maxHp}, 격파 ${w.stats.kills}`);
+    check('필드의 적이 10대를 넘지 않는다', maxField <= 10, `${maxField}`);
+  }
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);

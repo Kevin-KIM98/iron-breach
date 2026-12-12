@@ -153,6 +153,7 @@ export function createUI(world, handlers = {}) {
     switch (ev.type) {
       case 'hit':
         if (!ev.byPlayer) break;
+        if (ev.oneShot) break;                 // 한 방 격파: 바로 뜨는 「격파!」와 겹치지 않게 피해 숫자는 생략
         if (ev.crit) {
           const d = floater(ev.pos, `치명타! -${ev.dmg}`, 'f-engine');
           const sm = document.createElement('small');

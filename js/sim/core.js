@@ -212,9 +212,11 @@ export function shellHit(world, s, hit) {
       emit(world, { type: 'ricochet', pos, id: tk.id, angle: arm.angle, part: hit.part, byPlayer });
     } else {
       const engine = hit.part === 'engine';                 // 보스 엔진: 맞은 면과 상관없이 ×2
-      const dmg = Math.round(s.damage * (engine ? tk.cfg.engine.mul : arm.mul));
+      const base = Math.round(s.damage * (engine ? tk.cfg.engine.mul : arm.mul));
+      const oneShot = byPlayer && oneShotTarget(tk);          // 쉬운 난이도: 관통하면 그 한 발로 격파
+      const dmg = oneShot ? Math.max(base, tk.hp) : base;
       const crit = rollCrit(world, tk, arm.face, dmg);
-      emit(world, { type: 'hit', pos, id: tk.id, dmg, face: arm.face, angle: arm.angle, part: hit.part, ammo: s.ammo, byPlayer, engine, crit });
+      emit(world, { type: 'hit', pos, id: tk.id, dmg, face: arm.face, angle: arm.angle, part: hit.part, ammo: s.ammo, byPlayer, engine, crit, oneShot });
       applyDamage(world, tk, dmg, s.owner, pos);
       if (crit) {
         tk.engineDmg = CONFIG.crit.duration;
@@ -236,6 +238,12 @@ export function shellHit(world, s, hit) {
     emit(world, { type: 'impact', pos, kind: hit.kind });
   }
   if (ammo.splash > 0) explode(world, pos, ammo.splash, s.damage * 0.5, s.team, s.owner, direct, hit.obj);
+}
+
+// 한 방 격파 대상: 적 전차·대전차포 (사격장 표적은 아님). 보스는 config.oneShot.boss 가 true 일 때만
+function oneShotTarget(tk) {
+  const O = CONFIG.oneShot;
+  return O.enabled && tk.kind === 'enemy' && (O.boss || !tk.cfg.engine);
 }
 
 // 치명타 판정: 움직이는 적 전차의 후면에 직격했고, 그 한 발로 죽지 않을 때만 주사위를 굴린다

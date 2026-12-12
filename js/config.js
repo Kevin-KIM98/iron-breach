@@ -52,6 +52,9 @@ export const CONFIG = {
 
   // 치명타: 적 전차의 후면에 맞히면 chance 확률로 엔진 손상 → duration 초 동안 최고 속도 × slow
   // (대전차포·보스는 제외 — 보스는 엔진 블록 2배 피해 약점이 따로 있다)
+  // 한 방 격파(쉬운 난이도): 내 주포가 적 전차·대전차포를 관통하면 남은 체력과 상관없이 그 한 발로 격파한다.
+  // 도탄은 그대로 피해 0, 기관총·고폭탄 범위 피해는 원래 숫자대로. boss: false = 보스는 체력을 깎아야 한다
+  oneShot: { enabled: true, boss: false },
   crit: { chance: 0.15, slow: 0.5, duration: 5 },
 
   mg: { rate: 10, damage: 4, speed: 400, spreadDeg: 0.8, heatPerShot: 0.055, coolPerSec: 0.35, lockTime: 2.0, life: 1.0,
@@ -106,32 +109,33 @@ export const CONFIG = {
     fpsInterval: 0.5, fpsWarn: 30 },   // ?fps 표시: 0.5초마다 갱신, 30 아래면 주황색
 
   // ── M2: 적 ─────────────────────────────────────────────
+  // 쉬운 난이도(2026-12-12): 피해를 약 2/3 로 낮춤 (처음 정찰 25 · 주력 45 · 중전차 80 · 대전차포 90 · 드론 60 · 보스 120, 보스 체력 2500)
   // body = 차체 크기를 빌려 올 탱크 종류 (atgun 은 아래 atgunBody)
   enemies: {
-    scout: { name: '정찰 경전차', body: 'light', hp: 150, damage: 25, reload: 1.5, maxSpeed: 15, turnRate: 80, turretRate: 90,
+    scout: { name: '정찰 경전차', body: 'light', hp: 150, damage: 15, reload: 1.5, maxSpeed: 15, turnRate: 80, turretRate: 90,
       sight: 120, range: 70, scrap: 10, flankDist: 30 },
-    main: { name: '주력 전차', body: 'medium', hp: 300, damage: 45, reload: 2.5, maxSpeed: 10, turnRate: 50, turretRate: 55,
+    main: { name: '주력 전차', body: 'medium', hp: 300, damage: 30, reload: 2.5, maxSpeed: 10, turnRate: 50, turretRate: 55,
       sight: 120, range: 70, scrap: 20, ringDist: 50, relocate: 12 },
-    heavy: { name: '중전차', body: 'heavy', hp: 650, damage: 80, reload: 3.5, maxSpeed: 6, turnRate: 30, turretRate: 30,
+    heavy: { name: '중전차', body: 'heavy', hp: 650, damage: 50, reload: 3.5, maxSpeed: 6, turnRate: 30, turretRate: 30,
       sight: 120, range: 60, scrap: 40, frontRicochet: 60 },
-    atgun: { name: '대전차포', body: 'atgun', hp: 200, damage: 90, reload: 4.0, maxSpeed: 0, turnRate: 0, turretRate: 40,
+    atgun: { name: '대전차포', body: 'atgun', hp: 200, damage: 60, reload: 4.0, maxSpeed: 0, turnRate: 0, turretRate: 40,
       sight: 150, range: 150, scrap: 30, warn: 1.0 },
-    boss: { name: '요새전차', body: 'boss', hp: 2500, damage: 120, reload: 3.0, maxSpeed: 4, turnRate: 14, turretRate: 28,
+    boss: { name: '요새전차', body: 'boss', hp: 1200, damage: 80, reload: 3.0, maxSpeed: 4, turnRate: 14, turretRate: 28,
       sight: 120, range: 70, scrap: 200,
       aimErrMul: 1.5 },      // 조준 오차 배수 (보스 포탑 3개 모두) — 클수록 덜 맞는다. 난이도 조정: 처음 1.0
-    drone: { name: '자폭 드론', hp: 40, damage: 60, speed: 20, splash: 4, splashMin: 0.6, trigger: 3, fuse: 0.5, cruiseY: 4.5, diveDist: 15, scrap: 5,
+    drone: { name: '자폭 드론', hp: 40, damage: 40, speed: 20, splash: 4, splashMin: 0.6, trigger: 3, fuse: 0.5, cruiseY: 4.5, diveDist: 15, scrap: 5,
       hw: 0.6, hh: 0.3, hl: 0.6 },
   },
   // ── M3: 보스 「요새전차」 (웨이브 5·10·15) ──
   // 포탑 3개: 가운데 주포탑(enemies.boss 의 damage·reload) + 앞쪽 좌우 보조 포탑 2개(sub)
   boss: {
     waves: [5, 10, 15],
-    escortBase: 4, escortPerWave: 0.5,          // 호위 주력 전차 수 = 4 + n/2 (내림)
+    escortBase: 2, escortPerWave: 0.34,         // 호위 주력 전차 수 = 2 + n/3 (내림: 3 / 5 / 7대). 처음 4 + n/2
     holdDist: 40,                               // 이 거리까지 다가온 뒤 정면을 내 쪽으로 돌리며 버틴다
     closeDist: 9,                               // 벽에 가려 내가 안 보이면 여기까지 더 밀고 들어온다
     engine: { w: 3.2, h: 1.3, l: 1.4, y: 1.55, overlap: 0.15, mul: 2.0 },   // 뒤쪽 엔진 블록: 주포 직격 피해 ×2
     sub: {
-      damage: 30, reload: 3.0, turretRate: 70, range: 70,   // 난이도 조정: 처음 40 / 2.5초
+      damage: 20, reload: 3.0, turretRate: 70, range: 70,   // 난이도 조정: 처음 40 / 2.5초 → 30 / 3.0초 → 20
       arc: 120,                                 // 차체 정면 기준 좌우로 돌 수 있는 각도 → 뒤쪽 120°는 못 쏜다
       y: 2.6, w: 1.5, h: 0.7, l: 1.7, gunLength: 2.4,
       mounts: [[-1.75, 3.2], [1.75, 3.2]],      // 차체 기준 [옆, 앞] 위치
@@ -139,7 +143,7 @@ export const CONFIG = {
     },
   },
   bossBody: {
-    hp: 2500, damage: 120, reload: 3.0, maxSpeed: 4, reverseSpeed: 2, accel: 2, brake: 8,
+    hp: 1200, damage: 80, reload: 3.0, maxSpeed: 4, reverseSpeed: 2, accel: 2, brake: 8,
     turnRate: 14, turretRate: 28, gunPitchRate: 14, gunMinPitch: -6, gunMaxPitch: 18, radius: 4.6,
     hull: { w: 5.4, h: 2.0, l: 10.0, y: 1.25 },
     turret: { w: 3.4, h: 1.2, l: 3.8, y: 2.95, back: 0.8 },
@@ -147,7 +151,7 @@ export const CONFIG = {
     crushWalls: true, crushReach: 0.8, crushSlow: 0.5,   // 벽에 닿으면 부수고 지나간다 (닿는 거리 = 반지름×0.8, 속도 절반으로)
   },
   atgunBody: {
-    hp: 200, damage: 90, reload: 4.0, maxSpeed: 0, reverseSpeed: 0, accel: 0, brake: 0,
+    hp: 200, damage: 60, reload: 4.0, maxSpeed: 0, reverseSpeed: 0, accel: 0, brake: 0,
     turnRate: 0, turretRate: 40, gunPitchRate: 15, gunMinPitch: -5, gunMaxPitch: 15, radius: 1.8,
     hull: { w: 2.2, h: 0.6, l: 2.4, y: 0.3 },
     turret: { w: 2.2, h: 1.3, l: 0.5, y: 1.15, back: 0 },
@@ -168,17 +172,17 @@ export const CONFIG = {
 
   // 난이도: 웨이브 1 → 15 로 선형 변화
   difficulty: {
-    aimErrStart: 8, aimErrEnd: 2,
-    reactStart: 1.0, reactEnd: 0.4,
-    lead: [[1, 0], [5, 0.5], [10, 0.8]],   // [이 웨이브부터, 예측 조준 비율]
+    aimErrStart: 10, aimErrEnd: 4,          // 쉬운 난이도: 처음 8 → 2
+    reactStart: 1.4, reactEnd: 0.8,         // 처음 1.0 → 0.4
+    lead: [[1, 0], [6, 0.3], [11, 0.6]],    // 처음 [5, 0.5] · [10, 0.8]   // [이 웨이브부터, 예측 조준 비율]
   },
 
   waves: {
     max: 15,
     firstDelay: 5,          // 첫 웨이브까지 대기
     breakTime: 20,          // 웨이브 사이 정비 시간
-    baseCount: 4, perWave: 1.6,
-    maxField: 16,           // 필드 동시 최대
+    baseCount: 3, perWave: 1.0,   // 쉬운 난이도: 적 수 3 + n (처음 4 + 1.6n)
+    maxField: 10,           // 필드 동시 최대 (처음 16)
     spawnInterval: 3,
     scoutShare: 0.3,
     heavyFrom: 4, heavyShare: 0.1, heavyShareGrow: 0.02, heavyShareMax: 0.3,
