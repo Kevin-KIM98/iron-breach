@@ -12,26 +12,34 @@ export function createUI(world) {
     ammoAP: $('ammoAP'), ammoHE: $('ammoHE'), heCount: $('heCount'), heat: $('heatFill'),
     shots: $('sShots'), hits: $('sHits'), acc: $('sAcc'), ric: $('sRic'), kills: $('sKills'), dmg: $('sDmg'),
     floaters: $('floaters'), bars: $('bars'), toast: $('toast'), radar: $('radar'),
+    mode: $('modeText'), scrap: $('scrap'), next: $('nextWave'), banner: $('waveBanner'),
+    hitDirs: $('hitDirs'), dmgFlash: $('dmgFlash'),
+    tAmmo: $('tAmmo'), tFireRing: document.querySelector('#tFire circle'), tMgFill: document.querySelector('#tMg i'),
   };
-  const RING = 163.4;
+  const RING = 163.4, TRING = 182.2;
   const v = new THREE.Vector3();
   const floaters = [];
-  let toastT = 0;
+  const hitMarks = [];
+  let toastT = 0, bannerT = 0, flashA = 0;
   const rctx = el.radar.getContext('2d');
-
-  // 표적 체력 막대
   const barEls = new Map();
-  for (const t of world.targets) {
-    const wrap = document.createElement('div');
-    wrap.innerHTML = '<div class="lbl"></div><div class="tb"><i></i></div>';
-    wrap.querySelector('.lbl').textContent = t.label;
-    el.bars.appendChild(wrap);
-    barEls.set(t.id, { wrap, lbl: wrap.querySelector('.lbl'), tb: wrap.querySelector('.tb'), fill: wrap.querySelector('i') });
+
+  function barFor(o, label) {
+    let b = barEls.get(o.id);
+    if (!b) {
+      const wrap = document.createElement('div');
+      wrap.innerHTML = '<div class="lbl"></div><div class="tb"><i></i></div>';
+      wrap.querySelector('.lbl').textContent = label || '';
+      el.bars.appendChild(wrap);
+      b = { wrap, lbl: wrap.querySelector('.lbl'), tb: wrap.querySelector('.tb'), fill: wrap.querySelector('i'), hasLabel: !!label };
+      barEls.set(o.id, b);
+    }
+    return b;
   }
 
   function project(pos, camera) {
     v.set(pos[0], pos[1], pos[2]).project(camera);
-    return { x: (v.x + 1) / 2 * innerWidth, y: (1 - v.y) / 2 * innerHeight, front: v.z < 1 };
+    return { x: (v.x + 1) / 2 * innerWidth, y: (1 - v.y) / 2 * innerHeight, front: v.z < 1 && v.z > -1 };
   }
 
   function floater(pos, text, cls) {
@@ -41,27 +49,49 @@ export function createUI(world) {
     floaters.push({ d, pos: [pos[0], pos[1] + 1.2, pos[2]], t: 0, life: 1.1, dx: (Math.random() - 0.5) * 30 });
     if (floaters.length > 24) floaters.shift().d.remove();
   }
-
-  function toast(text) { el.toast.textContent = text; el.toast.classList.add('show'); toastT = 1.4; }
+  function toast(text) { el.toast.textContent = text; el.toast.classList.add('show'); toastT = 1.6; }
+  function banner(big, small = '') {
+    el.banner.innerHTML = '';
+    el.banner.append(big);
+    if (small) { const s = document.createElement('small'); s.textContent = small; el.banner.append(s); }
+    el.banner.classList.add('show'); bannerT = 2.2;
+  }
 
   const FACE = { front: '정면', side: '측면', rear: '후면', top: '상부' };
   function onEvent(ev) {
+    const p = world.player;
     switch (ev.type) {
-      case 'hit': floater(ev.pos, `-${ev.dmg} ${FACE[ev.face]}`, ev.face === 'rear' ? 'f-crit' : 'f-dmg'); break;
-      case 'ricochet': floater(ev.pos, '도탄!', 'f-ric'); break;
-      case 'splash': floater(ev.pos, `-${ev.dmg}`, 'f-dmg f-small'); break;
-      case 'mgHit': if (Math.random() < 0.35) floater(ev.pos, `-${ev.dmg}`, 'f-small'); break;
-      case 'destroyed': floater([ev.pos[0], ev.pos[1] + 1.5, ev.pos[2]], '격파!', 'f-kill'); break;
+      case 'hit': if (ev.byPlayer) floater(ev.pos, ev.part === 'drone' ? `-${ev.dmg}` : `-${ev.dmg} ${FACE[ev.face]}`, ev.face === 'rear' ? 'f-crit' : 'f-dmg'); break;
+      case 'ricochet': if (ev.byPlayer) floater(ev.pos, '도탄!', 'f-ric'); else floater([p.x, 2.5, p.z], '도탄!', 'f-ric f-small'); break;
+      case 'splash': if (ev.id !== p.id) floater(ev.pos, `-${ev.dmg}`, 'f-dmg f-small'); break;
+      case 'mgHit': if (ev.id !== p.id && Math.random() < 0.35) floater(ev.pos, `-${ev.dmg}`, 'f-small'); break;
+      case 'destroyed': if (ev.id !== p.id) floater([ev.pos[0], ev.pos[1] + 1.5, ev.pos[2]], '격파!', 'f-kill'); break;
+      case 'droneDown': floater(ev.pos, '격추!', 'f-kill f-small'); break;
       case 'ammoDenied': toast('고폭탄이 없습니다'); break;
       case 'ammo': if (ev.empty) toast('고폭탄 소진 — 철갑탄으로 전환'); break;
       case 'overheat': toast('기관총 과열!'); break;
+      case 'atWarn': toast('⚠ 대전차포 조준! 움직이세요'); break;
+      case 'droneArm': toast('⚠ 드론 폭발 직전!'); break;
+      case 'pickup': floater(ev.pos, ev.kind === 'repair' ? `+${ev.amount} 수리` : `+${ev.amount} 고폭탄`, 'f-heal'); break;
+      case 'waveStart': banner(`웨이브 ${ev.n}`, `적 ${ev.count}대`); break;
+      case 'waveClear': banner('웨이브 클리어!', ev.noDamage ? `무피격 보너스 +${CONFIG.waves.noWreckBonus} 스크랩` : `정비 시간 ${CONFIG.waves.breakTime}초 · 보급 상자를 주우세요`); break;
+      case 'playerHit': {
+        flashA = Math.min(1, flashA + ev.dmg / 80);
+        if (ev.from) {
+          const ang = Math.atan2(ev.from[0] - p.x, ev.from[1] - p.z);
+          const d = document.createElement('div');
+          el.hitDirs.appendChild(d);
+          hitMarks.push({ d, ang, t: 0 });
+          if (hitMarks.length > 6) hitMarks.shift().d.remove();
+        }
+        break;
+      }
     }
   }
 
   function update(dt, camera, camYaw, pred, aimDist, sight) {
     const p = world.player;
-    // 조준 원 (예상 낙하 지점)
-    if (pred) {
+    if (pred && p.alive) {
       const s = project(pred.point, camera);
       el.reticle.style.opacity = s.front ? 1 : 0;
       el.reticle.style.transform = `translate(${s.x}px, ${s.y}px)`;
@@ -71,29 +101,43 @@ export function createUI(world) {
     }
     const verdict = p.outOfRange ? 'out' : pred ? pred.verdict : 'neutral';
     el.reticle.className = verdict + (p.reload > 0 ? ' loading' : '');
-    el.ring.style.strokeDashoffset = RING * (p.reload / p.cfg.reload);
+    const rk = p.reload / p.cfg.reload;
+    el.ring.style.strokeDashoffset = RING * rk;
+    if (el.tFireRing) el.tFireRing.style.strokeDashoffset = TRING * rk;
     el.range.textContent = aimDist != null ? `${Math.round(aimDist)} m` : '— m';
     el.scope.classList.toggle('on', sight);
 
-    // 내 탱크
     el.hpFill.style.width = `${(p.hp / p.maxHp) * 100}%`;
+    el.hpFill.classList.toggle('low', p.hp / p.maxHp < 0.3);
     el.hpText.textContent = `${p.hp} / ${p.maxHp}`;
     el.speed.textContent = `${Math.round(Math.abs(p.speed) * 3.6)} km/h`;
     el.iconHull.setAttribute('transform', `rotate(${-(p.yaw - camYaw) * 180 / Math.PI})`);
     el.iconTurret.setAttribute('transform', `rotate(${-(p.turretYaw - camYaw) * 180 / Math.PI})`);
 
-    // 탄
     el.ammoAP.classList.toggle('sel', p.ammo === 'AP');
     el.ammoHE.classList.toggle('sel', p.ammo === 'HE');
     el.heCount.textContent = p.heAmmo;
     el.heat.style.width = `${p.mgHeat * 100}%`;
     el.heat.classList.toggle('lock', p.mgLock > 0);
+    if (el.tAmmo) el.tAmmo.textContent = p.ammo === 'AP' ? '철갑탄' : `고폭 ${p.heAmmo}`;
+    if (el.tMgFill) { el.tMgFill.style.height = `${p.mgHeat * 100}%`; el.tMgFill.style.background = p.mgLock > 0 ? 'rgba(255,60,40,.6)' : ''; }
 
-    // 기록
     const st = world.stats;
     el.shots.textContent = st.shots; el.hits.textContent = st.hits;
     el.acc.textContent = st.shots ? `${Math.round(st.hits / st.shots * 100)}%` : '—';
     el.ric.textContent = st.ricochets; el.kills.textContent = st.kills; el.dmg.textContent = st.damage;
+
+    // 웨이브 표시
+    const w = world.wave;
+    if (w) {
+      const left = w.queue.length + world.enemies.filter((e) => e.alive).length + world.drones.length;
+      if (w.phase === 'break') el.mode.textContent = w.n === 0 ? `첫 웨이브까지 ${Math.ceil(w.timer)}초` : `정비 시간 ${Math.ceil(w.timer)}초 · 다음 웨이브 ${w.n + 1}`;
+      else el.mode.textContent = `웨이브 ${w.n} / ${CONFIG.waves.max} · 남은 적 ${left}`;
+      el.scrap.textContent = `스크랩 ${world.scrap}`;
+      el.next.classList.toggle('show', w.phase === 'break' && world.state === 'playing');
+    } else {
+      el.mode.textContent = 'M1 사격장';
+    }
 
     // 떠오르는 글자
     for (let i = floaters.length - 1; i >= 0; i--) {
@@ -107,21 +151,39 @@ export function createUI(world) {
       f.d.style.opacity = Math.min(1, (f.life - f.t) * 3);
     }
 
-    // 표적 체력 막대
-    for (const t of world.targets) {
-      const b = barEls.get(t.id);
-      const d = Math.hypot(t.x - camera.position.x, t.z - camera.position.z);
-      const s = project([t.x, 3.6, t.z], camera);
-      const show = s.front && d < 220 && t.alive;
+    // 체력 막대 (표적 · 적 · 드론)
+    const live = new Set();
+    const showBar = (o, y, label) => {
+      live.add(o.id);
+      const b = barFor(o, label);
+      const d = Math.hypot(o.x - camera.position.x, o.z - camera.position.z);
+      const s = project([o.x, y, o.z], camera);
+      const show = s.front && d < 170 && o.alive && !sight;
       b.wrap.style.display = show ? 'block' : 'none';
-      if (!show) continue;
+      if (!show) return;
       b.tb.style.left = `${s.x}px`; b.tb.style.top = `${s.y}px`;
       b.lbl.style.left = `${s.x}px`; b.lbl.style.top = `${s.y - 3}px`;
-      b.fill.style.width = `${t.hp / t.maxHp * 100}%`;
-      b.lbl.style.display = d < 110 ? 'block' : 'none';
+      b.fill.style.width = `${o.hp / o.maxHp * 100}%`;
+      if (b.hasLabel) b.lbl.style.display = d < 110 ? 'block' : 'none';
+    };
+    for (const t of world.targets) showBar(t, 3.6, t.label);
+    for (const e of world.enemies) if (e.alive) showBar(e, e.cfg.turret.y + 1.4);
+    for (const d of world.drones) showBar(d, d.y + 1.0);
+    for (const [id, b] of barEls) if (!live.has(id)) { b.wrap.remove(); barEls.delete(id); }
+
+    // 피격 방향
+    for (let i = hitMarks.length - 1; i >= 0; i--) {
+      const h = hitMarks[i];
+      h.t += dt;
+      if (h.t > 1.2) { h.d.remove(); hitMarks.splice(i, 1); continue; }
+      h.d.style.transform = `rotate(${-(h.ang - camYaw) * 180 / Math.PI}deg)`;
+      h.d.style.opacity = 1 - h.t / 1.2;
     }
+    flashA = Math.max(0, flashA - dt * 1.5);
+    el.dmgFlash.style.opacity = flashA;
 
     if (toastT > 0) { toastT -= dt; if (toastT <= 0) el.toast.classList.remove('show'); }
+    if (bannerT > 0) { bannerT -= dt; if (bannerT <= 0) el.banner.classList.remove('show'); }
     drawRadar(camYaw);
   }
 
@@ -133,24 +195,35 @@ export function createUI(world) {
     c.save(); c.translate(W / 2, W / 2);
     c.strokeStyle = 'rgba(243,234,215,.18)'; c.lineWidth = 2;
     for (const r of [50, 100, 150]) { c.beginPath(); c.arc(0, 0, r * sc, 0, Math.PI * 2); c.stroke(); }
+    const cs = Math.cos(-camYaw), sn = Math.sin(-camYaw);
     const toScreen = (x, z) => {
       const dx = x - p.x, dz = z - p.z;
-      const cs = Math.cos(-camYaw), sn = Math.sin(-camYaw);
-      const rx = dx * cs + dz * sn, rz = -dx * sn + dz * cs; // 카메라 기준
+      const rx = dx * cs + dz * sn, rz = -dx * sn + dz * cs;
       return [-rx * sc, -rz * sc];
     };
-    // 시야 부채꼴
+    const inside = (x, y) => Math.hypot(x, y) <= R * sc;
     c.fillStyle = 'rgba(255,240,200,.08)';
     c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, R * sc, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55); c.fill();
-    c.fillStyle = 'rgba(160,150,135,.8)';
-    for (const w of world.walls) if (w.alive) { const [x, y] = toScreen(w.x, w.z); c.fillRect(x - 3, y - 3, 6, 6); }
-    for (const t of world.targets) {
-      const [x, y] = toScreen(t.x, t.z);
-      if (Math.hypot(x, y) > R * sc) continue;
-      c.fillStyle = t.alive ? '#ff5a4a' : 'rgba(120,110,100,.8)';
-      c.beginPath(); c.arc(x, y, 6, 0, Math.PI * 2); c.fill();
+    c.fillStyle = 'rgba(160,150,135,.75)';
+    for (const w of world.walls) if (w.alive) { const [x, y] = toScreen(w.x, w.z); if (inside(x, y)) c.fillRect(x - 3, y - 3, 6, 6); }
+    for (const k of world.pickups) {
+      const [x, y] = toScreen(k.x, k.z); if (!inside(x, y)) continue;
+      c.fillStyle = k.type === 'repair' ? '#6dff8a' : '#ffd84a';
+      c.fillRect(x - 6, y - 6, 12, 12);
     }
-    // 나
+    for (const t of [...world.targets, ...world.enemies]) {
+      const [x, y] = toScreen(t.x, t.z);
+      if (!inside(x, y)) continue;
+      if (!t.alive) { c.fillStyle = 'rgba(120,110,100,.6)'; c.beginPath(); c.arc(x, y, 4, 0, Math.PI * 2); c.fill(); continue; }
+      if (t.enemyType === 'atgun') { c.fillStyle = t.ai && t.ai.warn > 0 ? '#ffffff' : '#ff9a3c'; c.fillRect(x - 6, y - 6, 12, 12); continue; }
+      c.fillStyle = '#ff5a4a';
+      c.beginPath(); c.arc(x, y, t.enemyType === 'heavy' ? 8 : 6, 0, Math.PI * 2); c.fill();
+    }
+    c.fillStyle = '#ff5a4a';
+    for (const d of world.drones) {
+      const [x, y] = toScreen(d.x, d.z); if (!inside(x, y)) continue;
+      c.beginPath(); c.moveTo(x, y - 6); c.lineTo(x + 5, y + 4); c.lineTo(x - 5, y + 4); c.closePath(); c.fill();
+    }
     c.rotate(-(p.yaw - camYaw));
     c.fillStyle = '#c7d18f';
     c.beginPath(); c.moveTo(0, -10); c.lineTo(7, 8); c.lineTo(-7, 8); c.closePath(); c.fill();

@@ -3,46 +3,85 @@ import { CONFIG } from './config.js';
 import { DEG, clamp } from './sim/math.js';
 import { createWorld, stepWorld, castRay, predictImpact } from './sim/world.js';
 import { createRenderer } from './render.js';
-import { createInput } from './input.js';
+import { createInput, IS_TOUCH } from './input.js';
 import { createUI } from './ui.js';
 
-const TEST = new URLSearchParams(location.search).has('test');
-const overlay = document.getElementById('overlay');
-const startBtn = document.getElementById('start');
+const params = new URLSearchParams(location.search);
+const TEST = params.has('test');
+const MODE = location.hash === '#range' ? 'range' : 'waves';
+const $ = (id) => document.getElementById(id);
+const overlay = $('overlay'), result = $('result');
 
 let world, R, ui, input;
 try {
-  world = createWorld();
-  R = createRenderer(document.getElementById('game'), world);
+  world = createWorld({ mode: MODE, seed: (Date.now() % 100000) + 1 });
+  R = createRenderer($('game'), world);
   ui = createUI(world);
 } catch (e) {
-  document.getElementById('err').textContent = '3D 화면을 시작하지 못했습니다: ' + e.message;
+  $('err').textContent = '3D 화면을 시작하지 못했습니다: ' + e.message;
   throw e;
 }
 
+// ── 시작 · 일시정지 · 모드 ──
 let started = false;
-input = createInput(R.renderer.domElement, (locked) => {
-  if (locked) { started = true; overlay.classList.remove('show'); }
-  else if (!TEST) {
+const startBtn = MODE === 'waves' ? $('startWaves') : $('startRange');
+const otherBtn = MODE === 'waves' ? $('startRange') : $('startWaves');
+$('subText').textContent = MODE === 'waves' ? '폐허의 교차로 · 웨이브 서바이벌 (15웨이브)' : 'M1 사격장 · 조작과 사격 연습';
+if (MODE === 'range') { $('startWaves').className = 'sec'; $('startRange').className = 'big'; $('startRange').after($('startWaves')); }
+const go = (mode) => { location.hash = mode; location.reload(); };
+
+input = createInput(R.renderer.domElement, (active) => {
+  if (active) { started = true; overlay.classList.remove('show'); }
+  else if (!TEST && world.state === 'playing') {
     overlay.classList.add('show');
-    startBtn.textContent = started ? '일시정지 — 클릭해서 계속' : '클릭해서 시작';
+    startBtn.textContent = '계속하기';
   }
 });
 startBtn.addEventListener('click', () => input.requestLock());
-R.renderer.domElement.addEventListener('click', () => { if (!input.locked && !TEST) input.requestLock(); });
+otherBtn.addEventListener('click', () => go(MODE === 'waves' ? 'range' : 'waves'));
+R.renderer.domElement.addEventListener('click', () => { if (!input.locked && !TEST && !IS_TOUCH && world.state === 'playing' && started) input.requestLock(); });
+$('nextWave').addEventListener('click', () => input.tapNextWave());
+$('again').addEventListener('click', () => location.reload());
+$('toOther').textContent = MODE === 'waves' ? '사격장 연습' : '웨이브 서바이벌';
+$('toOther').addEventListener('click', () => go(MODE === 'waves' ? 'range' : 'waves'));
+
+// ── 결과 화면 ──
+function showResult(won) {
+  const s = world.stats, w = world.wave;
+  $('resTitle').textContent = won ? '승리!' : '격파당했습니다';
+  $('resTitle').className = won ? 'win' : '';
+  const rows = [
+    ['도달 웨이브', w ? `${w.n} / ${CONFIG.waves.max}` : '—'],
+    ['격파', s.kills],
+    ['명중률', s.shots ? `${Math.round(s.hits / s.shots * 100)}%` : '—'],
+    ['도탄', s.ricochets],
+    ['준 피해', s.damage],
+    ['받은 피해', s.taken],
+    ['스크랩', world.scrap],
+    ['시간', `${Math.floor(world.time / 60)}분 ${Math.floor(world.time % 60)}초`],
+  ];
+  $('resStats').innerHTML = '';
+  for (const [k, v] of rows) {
+    const d = document.createElement('div');
+    d.innerHTML = '<span></span><b></b>';
+    d.firstChild.textContent = k; d.lastChild.textContent = v;
+    $('resStats').appendChild(d);
+  }
+  result.classList.add('show');
+  input.release();
+  document.body.classList.remove('playing');
+}
 
 const DT = 1 / CONFIG.sim.hz;
-let aimYaw = 0, aimPitch = 3 * DEG, camDist = CONFIG.camera.dist;
+let aimYaw = world.player.yaw, aimPitch = 3 * DEG, camDist = CONFIG.camera.dist;
 let aimPoint = null, aimDist = null;
-let pendingAmmo = null;
+let pendingAmmo = null, pendingNext = false;
 let acc = 0, last = performance.now();
 let testInput = null;
 let sight = false;
+let endTimer = -1;
 
-function castBack(origin, dir, len) {
-  const h = castRay(world, origin, dir, len, world.player.id);
-  return h;
-}
+const castBack = (origin, dir, len) => castRay(world, origin, dir, len, world.player.id);
 
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
@@ -57,15 +96,15 @@ function frame(now) {
     camDist = clamp(camDist + inp.wheel * 0.01, CONFIG.camera.minDist, CONFIG.camera.maxDist);
   }
   if (testInput && testInput.aimYaw != null) { aimYaw = testInput.aimYaw; aimPitch = testInput.aimPitch ?? aimPitch; }
-  if (inp.ammoSelect) pendingAmmo = inp.ammoSelect;
-  if (inp.help) { overlay.classList.add('show'); document.exitPointerLock && document.exitPointerLock(); }
+  if (inp.ammoSelect) pendingAmmo = inp.ammoSelect === 'toggle' ? (world.player.ammo === 'AP' ? 'HE' : 'AP') : inp.ammoSelect;
+  if (inp.nextWave) pendingNext = true;
+  if (inp.help && !IS_TOUCH) input.release();
 
-  const nowSight = !!(inp.right && active);
+  const nowSight = !!(inp.right && active && world.player.alive);
   if (nowSight !== sight) { sight = nowSight; R.setSightMode(sight); }
 
   const cam = R.updateCamera(world.player, aimYaw, aimPitch, camDist, sight, castBack);
 
-  // 화면 가운데가 가리키는 곳 = 포탑이 노릴 곳 (Shift 누르면 포탑 고정)
   if (!inp.freeLook || !aimPoint) {
     const hit = castRay(world, cam.pos, cam.dir, 600, world.player.id);
     aimPoint = hit ? hit.point : [cam.pos[0] + cam.dir[0] * 600, cam.pos[1] + cam.dir[1] * 600, cam.pos[2] + cam.dir[2] * 600];
@@ -73,30 +112,35 @@ function frame(now) {
     aimDist = hit ? Math.hypot(aimPoint[0] - p.x, aimPoint[2] - p.z) : null;
   }
 
-  if (active) {
+  if (active || world.state !== 'playing') {
     const simIn = {
       forward: inp.forward, turn: inp.turn, aimPoint,
-      fire: inp.left, mg: inp.mg, ammoSelect: pendingAmmo,
+      fire: inp.left, mg: inp.mg, ammoSelect: pendingAmmo, nextWave: pendingNext,
     };
     if (world.hitstop > 0) {
-      world.hitstop -= dt;            // 명중 순간 잠깐 멈춤 (화면은 계속)
+      world.hitstop -= dt;
     } else {
       acc += dt;
       while (acc >= DT) {
         stepWorld(world, simIn, DT);
         simIn.ammoSelect = pendingAmmo = null;
+        simIn.nextWave = pendingNext = false;
         acc -= DT;
         if (world.hitstop > 0) { acc = 0; break; }
       }
     }
   }
 
-  for (const ev of world.events) { R.onEvent(ev); ui.onEvent(ev); }
+  for (const ev of world.events) {
+    R.onEvent(ev); ui.onEvent(ev);
+    if (ev.type === 'gameOver') endTimer = ev.won ? 2.5 : 2.0;
+  }
   world.events.length = 0;
+  if (endTimer > 0) { endTimer -= dt; if (endTimer <= 0) showResult(world.state === 'won'); }
 
   R.sync(dt);
   R.render();
-  const pred = predictImpact(world, world.player);
+  const pred = world.player.alive ? predictImpact(world, world.player) : null;
   ui.update(dt, R.camera, aimYaw, pred, aimDist, sight);
 
   stats.frames++;
@@ -104,16 +148,15 @@ function frame(now) {
 }
 
 function blankInput() {
-  return { dx: 0, dy: 0, wheel: 0, left: false, right: false, forward: 0, turn: 0, mg: false, freeLook: false, ammoSelect: null, help: false };
+  return { dx: 0, dy: 0, wheel: 0, left: false, right: false, forward: 0, turn: 0, mg: false, freeLook: false, ammoSelect: null, help: false, nextWave: false };
 }
 
 const stats = { frames: 0 };
-// 개발·검수용 손잡이
 window.__IB = {
   world, R, stats,
   setInput(v) { testInput = v; },
   info() { return { calls: R.renderer.info.render.calls, triangles: R.renderer.info.render.triangles, particles: R.fx.count }; },
 };
-if (TEST) { overlay.classList.remove('show'); started = true; }
+if (TEST) { overlay.classList.remove('show'); started = true; document.body.classList.add('playing'); if (params.has('god')) world.godMode = true; }
 
 requestAnimationFrame(frame);

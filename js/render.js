@@ -6,10 +6,20 @@ import { DEG, dirFromYawPitch, clamp } from './sim/math.js';
 
 const SKY = 0xdcc9a6;
 const SKY_COLOR = new THREE.Color(SKY);
+const IS_TOUCH = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+
+const PALETTE = {
+  player: [0x5d6b3a, 0x46512b],
+  target: [0xa08a60, 0x7d6a46],
+  scout: [0x9aa7ae, 0x6e7a80],
+  main: [0x838f98, 0x5d6870],
+  heavy: [0x6a747c, 0x4a5258],
+  atgun: [0x6f6c58, 0x4d4b3c],
+};
 
 export function createRenderer(canvas, world) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !IS_TOUCH, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, IS_TOUCH ? 1.5 : 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -17,15 +27,15 @@ export function createRenderer(canvas, world) {
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(SKY);
-  scene.fog = new THREE.Fog(SKY, 110, 360);
+  scene.fog = new THREE.Fog(SKY, world.mode === 'waves' ? 90 : 110, world.mode === 'waves' ? 300 : 360);
 
   const camera = new THREE.PerspectiveCamera(CONFIG.camera.fov, 1, 0.1, 900);
 
-  // 조명
   scene.add(new THREE.HemisphereLight(0xfff3dc, 0x7a6244, 1.1));
   const sun = new THREE.DirectionalLight(0xfff0d2, 2.4);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  const sm = IS_TOUCH ? 1024 : 2048;
+  sun.shadow.mapSize.set(sm, sm);
   const sc = sun.shadow.camera;
   sc.left = -55; sc.right = 55; sc.top = 55; sc.bottom = -55; sc.near = 1; sc.far = 260;
   sun.shadow.bias = -0.0006;
@@ -34,71 +44,85 @@ export function createRenderer(canvas, world) {
   const SUN_OFF = new THREE.Vector3(55, 95, -35);
 
   buildGround(scene);
-  buildRangeMarks(scene);
-  buildBorder(scene);
+  if (world.mode === 'range') buildRangeMarks(scene);
+  else buildRoads(scene, world.roads);
+  buildBorder(scene, world.half);
 
-  // ── 정적 오브젝트 ──
-  const concrete = new THREE.MeshStandardMaterial({ color: 0xa8a29a, roughness: 0.95, flatShading: true });
-  const wallMeshes = new Map();
-  for (const w of world.walls) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w.hw * 2, w.hh * 2, w.hl * 2), concrete.clone());
-    m.position.set(w.x, w.y, w.z); m.rotation.y = w.yaw;
-    m.castShadow = m.receiveShadow = true;
-    scene.add(m); wallMeshes.set(w.id, m);
-  }
-  const wood = new THREE.MeshStandardMaterial({ color: 0x9b6a3c, roughness: 0.9 });
-  const crateGeo = new THREE.BoxGeometry(1.4, 1.4, 1.4);
-  const crateMeshes = new Map();
-  for (const c of world.crates) {
-    const m = new THREE.Mesh(crateGeo, wood);
-    m.position.set(c.x, c.y, c.z); m.rotation.y = c.yaw;
-    m.castShadow = m.receiveShadow = true;
-    scene.add(m); crateMeshes.set(c.id, m);
-  }
+  const tmpO = new THREE.Object3D();
+  const hideM = new THREE.Matrix4().makeScale(0, 0, 0);
+
+  // ── 벽 · 상자 · 바위 (인스턴스로 한 번에) ──
+  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  const wallInst = new THREE.InstancedMesh(unitBox, new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true }), Math.max(1, world.walls.length));
+  const wallIdx = new Map();
+  const WALL_C = new THREE.Color(0xa8a29a), tmpC = new THREE.Color();
+  world.walls.forEach((w, i) => {
+    tmpO.position.set(w.x, w.y, w.z); tmpO.rotation.set(0, w.yaw, 0); tmpO.scale.set(w.hw * 2, w.hh * 2, w.hl * 2);
+    tmpO.updateMatrix(); wallInst.setMatrixAt(i, tmpO.matrix); wallInst.setColorAt(i, WALL_C);
+    wallIdx.set(w.id, i);
+  });
+  wallInst.castShadow = wallInst.receiveShadow = true;
+  scene.add(wallInst);
+
+  const crateInst = new THREE.InstancedMesh(unitBox, new THREE.MeshStandardMaterial({ color: 0x9b6a3c, roughness: 0.9 }), Math.max(1, world.crates.length));
+  const crateIdx = new Map();
+  world.crates.forEach((c, i) => {
+    tmpO.position.set(c.x, c.y, c.z); tmpO.rotation.set(0, c.yaw, 0); tmpO.scale.set(1.4, 1.4, 1.4);
+    tmpO.updateMatrix(); crateInst.setMatrixAt(i, tmpO.matrix); crateIdx.set(c.id, i);
+  });
+  crateInst.castShadow = crateInst.receiveShadow = true;
+  scene.add(crateInst);
+
   {
     const geo = new THREE.IcosahedronGeometry(1, 1);
     const mat = new THREE.MeshStandardMaterial({ color: 0x8c7b66, roughness: 1, flatShading: true });
-    const inst = new THREE.InstancedMesh(geo, mat, world.rocks.length);
-    const o = new THREE.Object3D();
+    const inst = new THREE.InstancedMesh(geo, mat, Math.max(1, world.rocks.length));
     world.rocks.forEach((r, i) => {
-      o.position.set(r.x, r.y, r.z);
-      o.scale.set(r.r, r.r * 0.85, r.r * 1.05);
-      o.rotation.set(i * 0.7, i * 1.3, i * 0.4);
-      o.updateMatrix(); inst.setMatrixAt(i, o.matrix);
+      tmpO.position.set(r.x, r.y, r.z); tmpO.scale.set(r.r, r.r * 0.85, r.r * 1.05);
+      tmpO.rotation.set(i * 0.7, i * 1.3, i * 0.4); tmpO.updateMatrix(); inst.setMatrixAt(i, tmpO.matrix);
     });
     inst.castShadow = inst.receiveShadow = true;
     scene.add(inst);
   }
 
-  // ── 탱크 ──
-  const tankViews = new Map();
-  tankViews.set(world.player.id, makeTankMesh(world.player.cfg, 0x5d6b3a, 0x46512b));
-  for (const t of world.targets) tankViews.set(t.id, makeTankMesh(t.cfg, 0xa08a60, 0x7d6a46));
-  for (const v of tankViews.values()) scene.add(v.group);
+  // ── 탱크 · 대전차포 · 드론 · 보급 상자 (생기고 사라짐) ──
+  const views = new Map();       // 탱크 id → view
+  const droneViews = new Map();
+  const pickupViews = new Map();
 
-  // ── 포탄 · 기관총 예광탄 ──
-  const shellInst = new THREE.InstancedMesh(
-    new THREE.CylinderGeometry(0.09, 0.09, 1.8, 6).rotateX(Math.PI / 2),
+  function viewFor(t) {
+    let v = views.get(t.id);
+    if (!v) {
+      const key = t.kind === 'player' ? 'player' : t.kind === 'target' ? 'target' : t.enemyType;
+      v = makeVehicleMesh(t.cfg, PALETTE[key] || PALETTE.main, t.enemyType === 'atgun');
+      scene.add(v.group);
+      views.set(t.id, v);
+      if (t.enemyType === 'atgun') {
+        const laser = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1, 5).rotateX(Math.PI / 2).translate(0, 0, 0.5),
+          new THREE.MeshBasicMaterial({ color: 0xff2a1a, transparent: true, opacity: 0.8, depthWrite: false }));
+        laser.visible = false; scene.add(laser); v.laser = laser;
+      }
+    }
+    return v;
+  }
+
+  // ── 포탄 · 예광탄 ──
+  const shellInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.09, 0.09, 1.8, 6).rotateX(Math.PI / 2),
     new THREE.MeshBasicMaterial({ color: 0xffe3a0 }), CONFIG.shell.maxCount);
   shellInst.frustumCulled = false;
-  const tracerInst = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(0.05, 0.05, 3.2),
+  const tracerInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.05, 0.05, 3.2),
     new THREE.MeshBasicMaterial({ color: 0xffa64d }), CONFIG.perf.maxTracers);
   tracerInst.frustumCulled = false;
   scene.add(shellInst, tracerInst);
 
-  // ── 파티클 (불꽃=가산 / 연기·파편=일반) ──
   const fx = new Particles(scene, CONFIG.perf.maxParticles);
 
   // ── 무한궤도 자국 ──
-  const marks = new THREE.InstancedMesh(
-    new THREE.PlaneGeometry(0.6, 0.55).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: 0x4a3a26, transparent: true, opacity: 0.32, depthWrite: false,
-      polygonOffset: true, polygonOffsetFactor: -2 }),
+  const marks = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.6, 0.55).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0x4a3a26, transparent: true, opacity: 0.32, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
     CONFIG.perf.trackMarks);
   marks.frustumCulled = false;
-  const hide = new THREE.Matrix4().makeScale(0, 0, 0);
-  for (let i = 0; i < CONFIG.perf.trackMarks; i++) marks.setMatrixAt(i, hide);
+  for (let i = 0; i < CONFIG.perf.trackMarks; i++) marks.setMatrixAt(i, hideM);
   scene.add(marks);
   let markIdx = 0, lastMarkOdo = 0;
 
@@ -110,11 +134,8 @@ export function createRenderer(canvas, world) {
   scene.add(flashLight, flash);
   let flashT = 0;
 
-  // 카메라 흔들림
   let shake = 0, shakeAmp = 0;
   const shakeOff = new THREE.Vector3();
-
-  const tmpO = new THREE.Object3D();
 
   function resize() {
     const w = canvas.clientWidth, h = canvas.clientHeight;
@@ -124,7 +145,7 @@ export function createRenderer(canvas, world) {
   resize();
   window.addEventListener('resize', resize);
 
-  // ── 카메라 배치: 3인칭 추적 / 조준경(1인칭) ──
+  // ── 카메라: 3인칭 추적 / 조준경(1인칭) ──
   function updateCamera(p, aimYaw, aimPitch, dist, sight, castBack) {
     const dir = dirFromYawPitch(aimYaw, aimPitch);
     let pos;
@@ -134,7 +155,6 @@ export function createRenderer(canvas, world) {
     } else {
       const pivot = [p.x, CONFIG.camera.height, p.z];
       pos = [pivot[0] - dir[0] * dist, pivot[1] - dir[1] * dist + 2.4, pivot[2] - dir[2] * dist];
-      // 벽·바위에 가리면 앞으로 당김
       const back = [pos[0] - pivot[0], pos[1] - pivot[1], pos[2] - pivot[2]];
       const len = Math.hypot(...back);
       const hit = castBack(pivot, [back[0] / len, back[1] / len, back[2] / len], len);
@@ -155,54 +175,68 @@ export function createRenderer(canvas, world) {
     return { pos, dir };
   }
 
+  function kick(amp) { shake = CONFIG.feel.shakeDuration; shakeAmp = Math.max(amp, shake > 0 ? shakeAmp : 0); }
+
   // ── 이벤트 → 연출 ──
   function onEvent(ev) {
+    const p = world.player;
+    const near = ev.pos ? Math.hypot(ev.pos[0] - p.x, ev.pos[2] - p.z) : 0;
     switch (ev.type) {
       case 'fire': {
         flash.position.set(...ev.pos); flash.visible = true; flashT = 0.08;
-        flashLight.position.set(...ev.pos); flashLight.intensity = 60;
-        shake = CONFIG.feel.shakeDuration; shakeAmp = CONFIG.feel.shakeFire;
-        for (let i = 0; i < 10; i++) fx.spawnFire(ev.pos, ev.dir, 6 + Math.random() * 10, 0.18, 0.5);
-        for (let i = 0; i < 10; i++) fx.spawnSmoke(ev.pos, [ev.dir[0] * 4, 1, ev.dir[2] * 4], 0.9, 2.2, 0xb8ad9c);
-        // 발사 반동 먼지
-        const p = world.player;
-        for (let i = 0; i < 6; i++) fx.spawnSmoke([p.x + (Math.random() - 0.5) * 4, 0.3, p.z + (Math.random() - 0.5) * 4], [0, 0.6, 0], 1.2, 1.8, 0xc9b28a);
+        flashLight.position.set(...ev.pos); flashLight.intensity = ev.player ? 60 : 30;
+        if (ev.player) kick(CONFIG.feel.shakeFire);
+        for (let i = 0; i < (ev.player ? 10 : 6); i++) fx.spawnFire(ev.pos, ev.dir, 6 + Math.random() * 10, 0.18, 0.5);
+        for (let i = 0; i < (ev.player ? 10 : 5); i++) fx.spawnSmoke(ev.pos, [ev.dir[0] * 4, 1, ev.dir[2] * 4], 0.9, 2.2, 0xb8ad9c);
+        if (ev.player) for (let i = 0; i < 5; i++) fx.spawnSmoke([p.x + (Math.random() - 0.5) * 4, 0.3, p.z + (Math.random() - 0.5) * 4], [0, 0.6, 0], 1.0, 1.6, 0xc9b28a);
         break;
       }
       case 'hit':
-        shake = CONFIG.feel.shakeDuration; shakeAmp = CONFIG.feel.shakeHit;
-        for (let i = 0; i < 26; i++) fx.spawnSpark(ev.pos, 14);
-        for (let i = 0; i < 8; i++) fx.spawnFire(ev.pos, null, 4, 0.25, 0.9);
-        for (let i = 0; i < 6; i++) fx.spawnSmoke(ev.pos, [0, 2, 0], 1, 2.5, 0x5a5450);
+        if (ev.byPlayer) kick(CONFIG.feel.shakeHit);
+        for (let i = 0; i < 22; i++) fx.spawnSpark(ev.pos, 14);
+        for (let i = 0; i < 7; i++) fx.spawnFire(ev.pos, null, 4, 0.25, 0.9);
+        for (let i = 0; i < 5; i++) fx.spawnSmoke(ev.pos, [0, 2, 0], 1, 2.5, 0x5a5450);
         break;
+      case 'playerHit': kick(0.45); break;
       case 'ricochet':
-        for (let i = 0; i < 18; i++) fx.spawnSpark(ev.pos, 20, 0xfff2b0);
+        for (let i = 0; i < 16; i++) fx.spawnSpark(ev.pos, 20, 0xfff2b0);
         break;
       case 'impact': {
         const col = ev.kind === 'ground' ? 0xc4a77a : ev.kind === 'wall' ? 0xa09a90 : ev.kind === 'crate' ? 0x8a5f35 : 0x857563;
-        for (let i = 0; i < 14; i++) fx.spawnDebris(ev.pos, 7, col);
-        for (let i = 0; i < 8; i++) fx.spawnSmoke(ev.pos, [0, 2.5, 0], 1.2, 2.4, col);
-        for (let i = 0; i < 6; i++) fx.spawnSpark(ev.pos, 8);
+        for (let i = 0; i < 12; i++) fx.spawnDebris(ev.pos, 7, col);
+        for (let i = 0; i < 7; i++) fx.spawnSmoke(ev.pos, [0, 2.5, 0], 1.2, 2.4, col);
+        for (let i = 0; i < 5; i++) fx.spawnSpark(ev.pos, 8);
         break;
       }
       case 'explosion':
-        shake = CONFIG.feel.shakeDuration; shakeAmp = Math.max(shakeAmp, 0.3);
-        for (let i = 0; i < 26; i++) fx.spawnFire(ev.pos, null, 9, 0.45, 1.3);
-        for (let i = 0; i < 14; i++) fx.spawnSmoke(ev.pos, [0, 4, 0], 1.8, 3.2, 0x4d4640);
+        if (near < 25) kick(0.3);
+        for (let i = 0; i < 24; i++) fx.spawnFire(ev.pos, null, 9, 0.45, 1.3);
+        for (let i = 0; i < 12; i++) fx.spawnSmoke(ev.pos, [0, 4, 0], 1.8, 3.2, 0x4d4640);
         break;
       case 'destroyed':
-        for (let i = 0; i < 40; i++) fx.spawnFire(ev.pos, null, 10, 0.6, 1.6);
-        for (let i = 0; i < 20; i++) fx.spawnDebris(ev.pos, 12, 0x3b3530);
+        if (near < 40) kick(0.25);
+        for (let i = 0; i < 36; i++) fx.spawnFire(ev.pos, null, 10, 0.6, 1.6);
+        for (let i = 0; i < 18; i++) fx.spawnDebris(ev.pos, 12, 0x3b3530);
+        break;
+      case 'droneDown': case 'droneBoom':
+        for (let i = 0; i < (ev.type === 'droneBoom' ? 30 : 14); i++) fx.spawnFire(ev.pos, null, 8, 0.4, 1.0);
+        for (let i = 0; i < 8; i++) fx.spawnDebris(ev.pos, 9, 0x2d2d2d);
+        if (ev.type === 'droneBoom' && near < 20) kick(0.5);
         break;
       case 'broken': {
-        const m = wallMeshes.get(ev.id) || crateMeshes.get(ev.id);
-        if (m) m.visible = false;
         const col = ev.kind === 'wall' ? 0xa8a29a : 0x9b6a3c;
-        for (let i = 0; i < (ev.kind === 'wall' ? 36 : 16); i++) fx.spawnDebris(ev.pos, ev.kind === 'wall' ? 8 : 5, col);
-        for (let i = 0; i < 10; i++) fx.spawnSmoke(ev.pos, [0, 1.5, 0], 1.6, 2.6, col);
+        if (ev.kind === 'wall') { const i = wallIdx.get(ev.id); if (i != null) { wallInst.setMatrixAt(i, hideM); wallInst.instanceMatrix.needsUpdate = true; } }
+        else { const i = crateIdx.get(ev.id); if (i != null) { crateInst.setMatrixAt(i, hideM); crateInst.instanceMatrix.needsUpdate = true; } }
+        for (let i = 0; i < (ev.kind === 'wall' ? 32 : 14); i++) fx.spawnDebris(ev.pos, ev.kind === 'wall' ? 8 : 5, col);
+        for (let i = 0; i < 9; i++) fx.spawnSmoke(ev.pos, [0, 1.5, 0], 1.6, 2.6, col);
         break;
       }
-      case 'mg': break;
+      case 'spawn':
+        for (let i = 0; i < 6; i++) fx.spawnSmoke(ev.pos, [0, 1, 0], 1.4, 1.8, 0xcdb68e);
+        break;
+      case 'pickup':
+        for (let i = 0; i < 14; i++) fx.spawnSpark(ev.pos, 6, ev.kind === 'repair' ? 0x8dff9a : 0xffe070);
+        break;
       case 'mgHit': case 'mgImpact':
         for (let i = 0; i < 3; i++) fx.spawnSpark(ev.pos, 6);
         break;
@@ -210,9 +244,13 @@ export function createRenderer(canvas, world) {
   }
 
   // ── 매 프레임: 상태 → 메시 ──
+  const seen = new Set();
   function sync(dt) {
-    for (const t of [world.player, ...world.targets]) {
-      const v = tankViews.get(t.id);
+    const p = world.player;
+    seen.clear();
+    for (const t of [world.player, ...world.targets, ...world.enemies]) {
+      seen.add(t.id);
+      const v = viewFor(t);
       v.group.position.set(t.x, 0, t.z);
       v.group.rotation.y = t.yaw;
       v.turret.rotation.y = t.turretYaw - t.yaw;
@@ -221,26 +259,75 @@ export function createRenderer(canvas, world) {
       const dead = !t.alive;
       if (dead !== v.dead) {
         v.dead = dead;
-        for (const m of v.paint) m.color.setHex(dead ? 0x26221f : m.userData.base);
+        v.mat.color.setHex(dead ? 0x2a2622 : 0xffffff);
       }
       if (dead) {
         v.turret.position.y = v.turretY + t.pop.y;
         v.turret.rotation.x = t.pop.rot * 0.5;
         v.turret.rotation.z = t.pop.rot * 0.3;
-        if (Math.random() < dt * 14) fx.spawnSmoke([t.x, 2, t.z], [(Math.random() - 0.5), 3, (Math.random() - 0.5)], 2.2, 3.5, 0x2e2a27);
-        if (Math.random() < dt * 8) fx.spawnFire([t.x, 1.6, t.z], [0, 1, 0], 2, 0.5, 0.8);
+        const age = t.wreckAge ?? 0;
+        if (age < 8 || t.kind === 'target') {
+          if (Math.random() < dt * 10) fx.spawnSmoke([t.x, 2, t.z], [(Math.random() - 0.5), 3, (Math.random() - 0.5)], 2.2, 3.5, 0x2e2a27);
+          if (Math.random() < dt * 6) fx.spawnFire([t.x, 1.6, t.z], [0, 1, 0], 2, 0.5, 0.8);
+        }
       } else if (v.turret.position.y !== v.turretY) {
         v.turret.position.y = v.turretY; v.turret.rotation.x = 0; v.turret.rotation.z = 0;
       }
+      if (v.laser) {
+        const warn = t.alive && t.ai && t.ai.warn > 0;
+        v.laser.visible = warn;
+        if (warn) {
+          const m = muzzlePos(t);
+          const tx = p.x, ty = p.cfg.hull.y + 0.3, tz = p.z;
+          const len = Math.hypot(tx - m[0], ty - m[1], tz - m[2]);
+          v.laser.position.set(m[0], m[1], m[2]);
+          v.laser.lookAt(tx, ty, tz);
+          v.laser.scale.set(1, 1, len);
+          v.laser.material.opacity = 0.45 + 0.45 * Math.abs(Math.sin(performance.now() / 60));
+        }
+      }
     }
-    // 벽 손상도
-    for (const w of world.walls) {
-      const m = wallMeshes.get(w.id);
-      if (m && w.alive) m.material.color.setHex(0xa8a29a).multiplyScalar(0.55 + 0.45 * (w.hp / w.maxHp));
+    for (const [id, v] of views) {
+      if (!seen.has(id)) { scene.remove(v.group); if (v.laser) scene.remove(v.laser); views.delete(id); }
     }
 
+    // 드론
+    seen.clear();
+    for (const d of world.drones) {
+      seen.add(d.id);
+      let v = droneViews.get(d.id);
+      if (!v) { v = makeDroneMesh(); scene.add(v.group); droneViews.set(d.id, v); }
+      v.group.position.set(d.x, d.y + Math.sin(performance.now() / 180 + d.id) * 0.08, d.z);
+      v.group.rotation.y = d.yaw;
+      v.rotors.rotation.y += dt * 40;
+      const armed = d.fuse >= 0;
+      v.light.material.color.setHex(armed && Math.floor(performance.now() / 70) % 2 ? 0xffffff : 0xff2a1a);
+      v.light.scale.setScalar(armed ? 1.8 : 1);
+    }
+    for (const [id, v] of droneViews) if (!seen.has(id)) { scene.remove(v.group); droneViews.delete(id); }
+
+    // 보급 상자
+    seen.clear();
+    for (const k of world.pickups) {
+      seen.add(k.id);
+      let v = pickupViews.get(k.id);
+      if (!v) { v = makePickupMesh(k.type); scene.add(v); pickupViews.set(k.id, v); }
+      v.position.set(k.x, 1.0 + Math.sin(performance.now() / 400 + k.id) * 0.25, k.z);
+      v.rotation.y += dt * 1.5;
+    }
+    for (const [id, v] of pickupViews) if (!seen.has(id)) { scene.remove(v); pickupViews.delete(id); }
+
+    // 벽 손상 색
+    let wallDirty = false;
+    for (const w of world.walls) {
+      if (!w.alive || w.hp === w.maxHp) continue;
+      const i = wallIdx.get(w.id);
+      tmpC.copy(WALL_C).multiplyScalar(0.55 + 0.45 * (w.hp / w.maxHp));
+      wallInst.setColorAt(i, tmpC); wallDirty = true;
+    }
+    if (wallDirty) wallInst.instanceColor.needsUpdate = true;
+
     // 무한궤도 자국 (플레이어)
-    const p = world.player;
     if (p.odo - lastMarkOdo > 2) lastMarkOdo = p.odo - 2;
     let placed = false;
     while (p.odo - lastMarkOdo > 0.5) {
@@ -249,8 +336,8 @@ export function createRenderer(canvas, world) {
       const cx = p.x - Math.sin(p.yaw) * back, cz = p.z - Math.cos(p.yaw) * back;
       const hw = p.cfg.hull.w / 2 - 0.3;
       for (const side of [-1, 1]) {
-        const x = cx + Math.cos(p.yaw) * hw * side, z = cz - Math.sin(p.yaw) * hw * side;
-        tmpO.position.set(x, 0.02, z); tmpO.rotation.set(0, p.yaw, 0); tmpO.scale.set(1, 1, 1);
+        tmpO.position.set(cx + Math.cos(p.yaw) * hw * side, 0.02, cz - Math.sin(p.yaw) * hw * side);
+        tmpO.rotation.set(0, p.yaw, 0); tmpO.scale.set(1, 1, 1);
         tmpO.updateMatrix(); marks.setMatrixAt(markIdx, tmpO.matrix);
         markIdx = (markIdx + 1) % CONFIG.perf.trackMarks;
       }
@@ -260,108 +347,167 @@ export function createRenderer(canvas, world) {
     }
     if (placed) marks.instanceMatrix.needsUpdate = true;
 
-    // 포탄
+    // 포탄 · 예광탄
     let n = 0;
+    tmpO.scale.set(1, 1, 1);
     for (const s of world.shells) {
       tmpO.position.set(...s.pos);
       tmpO.lookAt(s.pos[0] + s.vel[0], s.pos[1] + s.vel[1], s.pos[2] + s.vel[2]);
-      tmpO.scale.set(1, 1, 1); tmpO.updateMatrix();
-      shellInst.setMatrixAt(n++, tmpO.matrix);
+      tmpO.updateMatrix(); shellInst.setMatrixAt(n++, tmpO.matrix);
     }
     shellInst.count = n; shellInst.instanceMatrix.needsUpdate = true;
     n = 0;
     for (const tr of world.tracers) {
       tmpO.position.set(...tr.pos);
       tmpO.lookAt(tr.pos[0] + tr.vel[0], tr.pos[1] + tr.vel[1], tr.pos[2] + tr.vel[2]);
-      tmpO.updateMatrix();
-      tracerInst.setMatrixAt(n++, tmpO.matrix);
+      tmpO.updateMatrix(); tracerInst.setMatrixAt(n++, tmpO.matrix);
     }
     tracerInst.count = n; tracerInst.instanceMatrix.needsUpdate = true;
 
-    // 화염
     if (flashT > 0) {
       flashT -= dt;
       const k = Math.max(0, flashT / 0.08);
       flash.scale.setScalar(0.6 + (1 - k) * 1.8);
       flash.material.opacity = k;
-      flashLight.intensity = 60 * k;
+      flashLight.intensity *= k;
       if (flashT <= 0) { flash.visible = false; flashLight.intensity = 0; }
     }
     if (shake > 0) shake = Math.max(0, shake - dt);
 
     fx.update(dt, camera);
-
-    // 그림자는 플레이어 주변만
     sun.target.position.set(p.x, 0, p.z);
     sun.position.set(p.x + SUN_OFF.x, SUN_OFF.y, p.z + SUN_OFF.z);
   }
 
   function render() { renderer.render(scene, camera); }
 
-  // 조준경 시점일 때는 내 포탑 안쪽이 보이지 않게 숨김
   function setSightMode(on) {
-    const v = tankViews.get(world.player.id);
-    v.group.visible = !on;
+    const v = views.get(world.player.id);
+    if (v) v.group.visible = !on;
   }
 
   return { renderer, scene, camera, updateCamera, onEvent, sync, render, setSightMode, resize, fx };
 }
 
-// ── 탱크 모델 (로우폴리 도형 — M4에서 Blender 모델로 교체) ──
-function makeTankMesh(cfg, body, dark) {
-  const g = new THREE.Group();
-  const paint = [];
-  const P = (hex, rough = 0.75) => {
-    const m = new THREE.MeshStandardMaterial({ color: hex, roughness: rough, metalness: 0.25, flatShading: true });
-    m.userData.base = hex; paint.push(m); return m;
-  };
-  const bodyMat = P(body), darkMat = P(dark);
-  const trackMat = new THREE.MeshStandardMaterial({ color: 0x2a2724, roughness: 0.95 });
-  const h = cfg.hull, tu = cfg.turret;
-  const add = (parent, geo, mat, x, y, z) => {
-    const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z);
-    m.castShadow = true; m.receiveShadow = true; parent.add(m); return m;
-  };
-  const innerW = h.w - 1.1;
-  // 차체
-  add(g, new THREE.BoxGeometry(innerW, h.h * 0.7, h.l * 0.86), bodyMat, 0, h.y + 0.1, -0.1);
-  const glacis = add(g, new THREE.BoxGeometry(innerW, 0.16, 1.5), bodyMat, 0, h.y + 0.2, h.l * 0.4);
-  glacis.rotation.x = 0.42;
-  add(g, new THREE.BoxGeometry(h.w, 0.12, h.l * 0.92), darkMat, 0, h.y + 0.38, -0.05);
-  // 궤도
-  for (const s of [-1, 1]) add(g, new THREE.BoxGeometry(0.62, 0.95, h.l), trackMat, s * (h.w / 2 - 0.31), 0.5, 0);
-  // 바퀴 (인스턴스 1회 그리기)
-  const wheelGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.2, 10).rotateZ(Math.PI / 2);
-  const wheels = new THREE.InstancedMesh(wheelGeo, new THREE.MeshStandardMaterial({ color: 0x3d3a35, roughness: 0.8 }), 12);
-  const o = new THREE.Object3D(); let k = 0;
-  for (const s of [-1, 1]) for (let i = 0; i < 6; i++) {
-    o.position.set(s * (h.w / 2 + 0.02), 0.42, -h.l / 2 + 0.7 + i * (h.l - 1.4) / 5);
-    o.updateMatrix(); wheels.setMatrixAt(k++, o.matrix);
+// ── 도형 합치기: 여러 상자를 색을 가진 하나의 메시로 (그리기 호출 줄이기) ──
+function merge(parts) {
+  const pos = [], nor = [], col = [];
+  const m = new THREE.Matrix4(), e = new THREE.Euler(), q = new THREE.Quaternion(), c = new THREE.Color();
+  for (const pt of parts) {
+    let g = pt.geo.index ? pt.geo.toNonIndexed() : pt.geo.clone();
+    e.set(...(pt.rot || [0, 0, 0]));
+    q.setFromEuler(e);
+    m.compose(new THREE.Vector3(...(pt.pos || [0, 0, 0])), q, new THREE.Vector3(1, 1, 1));
+    g.applyMatrix4(m);
+    c.setHex(pt.color);
+    const P = g.attributes.position.array, N = g.attributes.normal.array;
+    for (let i = 0; i < P.length; i++) { pos.push(P[i]); nor.push(N[i]); }
+    for (let i = 0; i < P.length / 3; i++) col.push(c.r, c.g, c.b);
   }
-  wheels.castShadow = true; g.add(wheels);
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return out;
+}
 
-  // 포탑
+// ── 전차 · 대전차포 (로우폴리 — M4에서 Blender 모델로 교체) ──
+function makeVehicleMesh(cfg, [body, dark], isGun) {
+  const TRACK = 0x2a2724;
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0.2, flatShading: true });
+  const mk = (geo) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; m.receiveShadow = true; return m; };
+  const B = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+  const h = cfg.hull, tu = cfg.turret;
+  const g = new THREE.Group();
+
+  if (isGun) {
+    // 포가: 낮은 받침 + 두 갈래 다리 + 바퀴
+    g.add(mk(merge([
+      { geo: B(1.4, 0.35, 1.2), color: dark, pos: [0, 0.45, 0] },
+      { geo: B(0.25, 0.2, 2.6), color: dark, pos: [-0.6, 0.15, -1.2], rot: [0, 0.35, 0] },
+      { geo: B(0.25, 0.2, 2.6), color: dark, pos: [0.6, 0.15, -1.2], rot: [0, -0.35, 0] },
+      { geo: new THREE.CylinderGeometry(0.45, 0.45, 0.2, 10), color: TRACK, pos: [-1.0, 0.45, 0.1], rot: [0, 0, Math.PI / 2] },
+      { geo: new THREE.CylinderGeometry(0.45, 0.45, 0.2, 10), color: TRACK, pos: [1.0, 0.45, 0.1], rot: [0, 0, Math.PI / 2] },
+    ])));
+  } else {
+    const innerW = h.w - 1.1;
+    g.add(mk(merge([
+      { geo: B(innerW, h.h * 0.7, h.l * 0.86), color: body, pos: [0, h.y + 0.1, -0.1] },
+      { geo: B(innerW, 0.16, 1.5), color: body, pos: [0, h.y + 0.2, h.l * 0.4], rot: [0.42, 0, 0] },
+      { geo: B(h.w, 0.12, h.l * 0.92), color: dark, pos: [0, h.y + 0.38, -0.05] },
+      { geo: B(0.62, 0.95, h.l), color: TRACK, pos: [-(h.w / 2 - 0.31), 0.5, 0] },
+      { geo: B(0.62, 0.95, h.l), color: TRACK, pos: [h.w / 2 - 0.31, 0.5, 0] },
+      ...[-1, 1].flatMap((s) => [0, 1, 2, 3, 4, 5].map((i) => ({
+        geo: new THREE.CylinderGeometry(0.38, 0.38, 0.2, 8), color: 0x3d3a35,
+        pos: [s * (h.w / 2 + 0.02), 0.42, -h.l / 2 + 0.7 + i * (h.l - 1.4) / 5], rot: [0, 0, Math.PI / 2],
+      }))),
+    ])));
+  }
+
   const turret = new THREE.Group();
   turret.position.set(0, tu.y, -tu.back);
   g.add(turret);
-  const turretBody = new THREE.Group(); turret.add(turretBody);
-  add(turretBody, new THREE.BoxGeometry(tu.w, tu.h, tu.l), bodyMat, 0, 0, 0);
-  add(turretBody, new THREE.BoxGeometry(tu.w * 0.8, tu.h * 0.6, 0.7), darkMat, 0, -0.05, -tu.l / 2 - 0.3);
-  add(turretBody, new THREE.CylinderGeometry(0.32, 0.36, 0.3, 10), darkMat, tu.w * 0.22, tu.h / 2 + 0.15, -tu.l * 0.15);
-  // 포 (상하 회전 축)
+  if (isGun) {
+    turret.add(mk(merge([
+      { geo: B(tu.w, tu.h, 0.12), color: body, pos: [0, 0, 0], rot: [-0.12, 0, 0] },
+      { geo: B(0.5, 0.4, 0.8), color: dark, pos: [0, -0.4, -0.2] },
+    ])));
+  } else {
+    turret.add(mk(merge([
+      { geo: B(tu.w, tu.h, tu.l), color: body },
+      { geo: B(tu.w * 0.8, tu.h * 0.6, 0.7), color: dark, pos: [0, -0.05, -tu.l / 2 - 0.3] },
+      { geo: new THREE.CylinderGeometry(0.32, 0.36, 0.3, 10), color: dark, pos: [tu.w * 0.22, tu.h / 2 + 0.15, -tu.l * 0.15] },
+    ])));
+  }
   const gunPivot = new THREE.Group();
-  gunPivot.position.set(0, 0, tu.l / 2 - 0.2);
+  gunPivot.position.set(0, isGun ? -0.1 : 0, isGun ? 0.1 : tu.l / 2 - 0.2);
   turret.add(gunPivot);
-  add(gunPivot, new THREE.BoxGeometry(0.9, 0.55, 0.6), darkMat, 0, 0, 0.15);
+  if (!isGun) gunPivot.add(mk(merge([{ geo: B(0.9, 0.55, 0.6), color: dark, pos: [0, 0, 0.15] }])));
   const barrelZ = cfg.gunLength / 2 + 0.3;
   const barrel = new THREE.Group(); barrel.position.z = barrelZ; gunPivot.add(barrel);
-  add(barrel, new THREE.CylinderGeometry(0.11, 0.14, cfg.gunLength, 10).rotateX(Math.PI / 2), darkMat, 0, 0, 0);
-  add(barrel, new THREE.CylinderGeometry(0.19, 0.19, 0.45, 10).rotateX(Math.PI / 2), darkMat, 0, 0, cfg.gunLength / 2 - 0.2);
-
-  return { group: g, turret, turretBody, gunPivot, barrel, barrelZ, turretY: tu.y, paint, dead: false };
+  barrel.add(mk(merge([
+    { geo: new THREE.CylinderGeometry(0.11, 0.14, cfg.gunLength, 10), color: dark, rot: [Math.PI / 2, 0, 0] },
+    { geo: new THREE.CylinderGeometry(0.19, 0.19, 0.45, 10), color: dark, pos: [0, 0, cfg.gunLength / 2 - 0.2], rot: [Math.PI / 2, 0, 0] },
+  ])));
+  return { group: g, turret, gunPivot, barrel, barrelZ, turretY: tu.y, mat, dead: false };
 }
 
-// ── 바닥 · 거리 표시 · 경계 ──
+function makeDroneMesh() {
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.4, flatShading: true });
+  const g = new THREE.Group();
+  const B = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+  const body = new THREE.Mesh(merge([
+    { geo: B(0.7, 0.25, 0.9), color: 0x3a3d40 },
+    { geo: B(1.9, 0.08, 0.12), color: 0x2a2c2e, rot: [0, Math.PI / 4, 0] },
+    { geo: B(1.9, 0.08, 0.12), color: 0x2a2c2e, rot: [0, -Math.PI / 4, 0] },
+    { geo: B(0.35, 0.3, 0.35), color: 0x6b5a2a, pos: [0, -0.25, 0] },
+  ]), mat);
+  body.castShadow = true;
+  g.add(body);
+  const rotors = new THREE.Mesh(merge([-1, 1].flatMap((a) => [-1, 1].map((b) => ({
+    geo: new THREE.CylinderGeometry(0.38, 0.38, 0.02, 12), color: 0x8a8d90, pos: [a * 0.67, 0.12, b * 0.67],
+  })))), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.45, depthWrite: false }));
+  g.add(rotors);
+  const light = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff2a1a }));
+  light.position.set(0, 0.18, 0.4);
+  g.add(light);
+  return { group: g, rotors, light };
+}
+
+function makePickupMesh(type) {
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, emissive: type === 'repair' ? 0x103a14 : 0x3a2c08 });
+  const B = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+  const parts = type === 'repair'
+    ? [{ geo: B(1.2, 1.2, 1.2), color: 0x3f9a4a }, { geo: B(1.25, 0.25, 0.7), color: 0xffffff }, { geo: B(1.25, 0.7, 0.25), color: 0xffffff },
+      { geo: B(0.7, 0.25, 1.25), color: 0xffffff }, { geo: B(0.25, 0.7, 1.25), color: 0xffffff }]
+    : [{ geo: B(1.4, 0.9, 0.9), color: 0x9a7a2a }, { geo: B(1.45, 0.15, 0.95), color: 0x3a3020, pos: [0, 0.2, 0] },
+      ...[-0.35, 0, 0.35].map((x) => ({ geo: new THREE.CylinderGeometry(0.13, 0.13, 0.5, 8), color: 0xe0b040, pos: [x, 0.6, 0] }))];
+  const m = new THREE.Mesh(merge(parts), mat);
+  m.castShadow = true;
+  return m;
+}
+
+// ── 바닥 · 도로 · 거리 표시 · 경계 ──
 function buildGround(scene) {
   const c = document.createElement('canvas'); c.width = c.height = 256;
   const ctx = c.getContext('2d');
@@ -382,10 +528,26 @@ function buildGround(scene) {
   tex.repeat.set(60, 60);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900).rotateX(-Math.PI / 2),
-    new THREE.MeshStandardMaterial({ map: tex, roughness: 1 }));
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: tex, roughness: 1 }));
   ground.receiveShadow = true;
   scene.add(ground);
+}
+
+function buildRoads(scene, roads) {
+  const mat = new THREE.MeshStandardMaterial({ color: 0x8f7d63, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 });
+  for (const [x, z, w, l, yaw] of roads) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, l).rotateX(-Math.PI / 2), mat);
+    m.position.set(x, 0.015, z); m.rotation.y = yaw; m.receiveShadow = true;
+    scene.add(m);
+  }
+  const line = new THREE.MeshBasicMaterial({ color: 0xd8cbb0, transparent: true, opacity: 0.5, polygonOffset: true, polygonOffsetFactor: -2 });
+  for (let a = -95; a <= 95; a += 8) {
+    if (Math.abs(a) < 8) continue;
+    const m1 = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 3.5).rotateX(-Math.PI / 2), line);
+    m1.position.set(0, 0.03, a); scene.add(m1);
+    const m2 = new THREE.Mesh(new THREE.PlaneGeometry(3.5, 0.3).rotateX(-Math.PI / 2), line);
+    m2.position.set(a, 0.03, 0); scene.add(m2);
+  }
 }
 
 function labelSprite(text, scale = 6) {
@@ -401,8 +563,7 @@ function labelSprite(text, scale = 6) {
 }
 
 function buildRangeMarks(scene) {
-  const mat = new THREE.MeshBasicMaterial({ color: 0xfff1d0, transparent: true, opacity: 0.45, depthWrite: false,
-    polygonOffset: true, polygonOffsetFactor: -1 });
+  const mat = new THREE.MeshBasicMaterial({ color: 0xfff1d0, transparent: true, opacity: 0.45, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
   for (const d of [50, 100, 150, 200]) {
     const z = -90 + d;
     const strip = new THREE.Mesh(new THREE.PlaneGeometry(120, 0.35).rotateX(-Math.PI / 2), mat);
@@ -416,8 +577,7 @@ function buildRangeMarks(scene) {
   }
 }
 
-function buildBorder(scene) {
-  const H = CONFIG.world.halfSize;
+function buildBorder(scene, H) {
   const geo = new THREE.SphereGeometry(1, 10, 6);
   const mat = new THREE.MeshStandardMaterial({ color: 0xc2a679, roughness: 1, flatShading: true });
   const pts = [];

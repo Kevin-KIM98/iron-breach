@@ -83,6 +83,77 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 5px; margin-right: 3
 .keys td:first-child { width: 42%; opacity: .9; }
 .tip { margin: 16px 0; font-size: 13px; line-height: 1.6; opacity: .85; }
 .tip .g { color: #6dff8a; } .tip .y { color: #ffd84a; } .tip .r { color: #ff5a4a; }
-#start { width: 100%; padding: 14px; border: 0; border-radius: 10px; font: 700 17px system-ui, sans-serif; color: #241f18; background: #ffcf6a; cursor: pointer; pointer-events: auto; }
-#start:hover { background: #ffdb8a; }
+button.big, button.sec { display: block; width: 100%; padding: 14px; border: 0; border-radius: 10px; font: 700 17px system-ui, sans-serif; cursor: pointer; pointer-events: auto; }
+button.big { color: #241f18; background: #ffcf6a; }
+button.big:hover { background: #ffdb8a; }
+button.sec { margin-top: 8px; padding: 10px; font-size: 14px; color: #f3ead7; background: rgba(255,255,255,.08); border: 1px solid rgba(243,234,215,.2); }
 #err { color: #ff8a7a; font-size: 13px; margin-top: 10px; }
+
+/* ── M2 ── */
+#topbar #scrap { margin-left: 10px; color: #ffcf6a; }
+#topbar #scrap:empty { display: none; }
+#nextWave { position: absolute; top: 52px; left: 50%; transform: translateX(-50%); display: none; pointer-events: auto; padding: 8px 14px; border: 1px solid rgba(255,207,106,.6); border-radius: 18px; background: rgba(36,31,24,.85); color: #ffcf6a; font: 600 13px system-ui, sans-serif; cursor: pointer; }
+#nextWave.show { display: block; }
+#waveBanner { position: absolute; left: 50%; top: 22%; transform: translateX(-50%); font-size: 40px; font-weight: 900; letter-spacing: .08em; color: #ffcf6a; text-shadow: 0 3px 6px #000; opacity: 0; transition: opacity .35s; white-space: nowrap; text-align: center; }
+#waveBanner small { display: block; font-size: 16px; color: #f3ead7; letter-spacing: 0; font-weight: 600; }
+#waveBanner.show { opacity: 1; }
+#hitDirs div { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+#hitDirs div::before { content: ""; position: absolute; left: -70px; top: -190px; width: 140px; height: 46px; border-radius: 50% 50% 0 0 / 100% 100% 0 0; border-top: 10px solid rgba(255,50,30,.85); filter: drop-shadow(0 0 6px rgba(255,40,20,.8)); }
+#dmgFlash { position: absolute; inset: 0; background: radial-gradient(circle at center, transparent 45%, rgba(200,20,10,.55)); opacity: 0; transition: opacity .4s; }
+#hpFill.low { background: linear-gradient(90deg,#d8402c,#ff7a4a); }
+#result { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(18,15,11,.7); backdrop-filter: blur(3px); }
+#result.show { display: flex; }
+#resStats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px; margin: 16px 0 20px; font-size: 15px; }
+#resStats div { display: flex; justify-content: space-between; border-bottom: 1px solid rgba(243,234,215,.1); padding: 4px 0; }
+#resStats span { opacity: .7; }
+#resTitle.win { color: #8dff9a; }
+.touch-only { display: none; }
+body.touch .touch-only { display: table; }
+body.touch .pc-only { display: none; }
+
+/* ── 폰 터치 조작 ── */
+#touch { display: none; position: fixed; inset: 0; pointer-events: none; touch-action: none; }
+body.touch.playing #touch { display: block; }
+#aimZone { position: absolute; top: 0; right: 0; width: 60%; height: 100%; pointer-events: auto; touch-action: none; }
+#stickZone { position: absolute; left: 0; bottom: 0; width: 40%; height: 70%; pointer-events: auto; touch-action: none; }
+#stickBase { position: absolute; left: 90px; bottom: 90px; width: 130px; height: 130px; margin: 0 0 -65px -65px; border-radius: 50%; background: rgba(20,17,13,.35); border: 2px solid rgba(243,234,215,.35); }
+#stickKnob { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px; border-radius: 50%; background: rgba(243,234,215,.55); }
+#touch button { position: absolute; pointer-events: auto; touch-action: none; border: 2px solid rgba(243,234,215,.45); background: rgba(20,17,13,.5); color: #f3ead7; font: 700 13px system-ui, sans-serif; border-radius: 50%; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+#touch button.on { background: rgba(255,207,106,.45); border-color: #ffcf6a; }
+#tFire { right: 28px; bottom: 34px; width: 104px; height: 104px; font-size: 18px !important; background: rgba(160,40,25,.55) !important; }
+#tFire svg { position: absolute; inset: -4px; width: calc(100% + 8px); height: calc(100% + 8px); transform: rotate(-90deg); }
+#tFire circle { fill: none; stroke: #ffcf6a; stroke-width: 4; stroke-dasharray: 182.2; }
+#tFire span { position: relative; }
+#tMg { right: 146px; bottom: 30px; width: 70px; height: 70px; overflow: hidden; }
+#tMg i { position: absolute; left: 0; bottom: 0; width: 100%; height: 0; background: rgba(255,120,60,.45); }
+#tAmmo { right: 150px; bottom: 112px; width: 64px; height: 64px; font-size: 12px !important; }
+#tSight { right: 48px; bottom: 150px; width: 64px; height: 64px; font-size: 12px !important; }
+#tPause { left: calc(50% - 22px); top: 54px; width: 44px; height: 44px; border-radius: 12px !important; }
+#rotateHint { display: none; position: fixed; inset: 0; align-items: center; justify-content: center; background: #1b1814; color: #ffcf6a; font-size: 20px; font-weight: 700; z-index: 10; }
+@media (orientation: portrait) { body.touch.playing #rotateHint { display: flex; } }
+
+/* 폰에서는 화면 요소를 작게 · 위로 */
+body.touch #stats, body.touch #ammoBox, body.touch #range { display: none; }
+body.touch #radarBox { width: 104px; height: 104px; top: 8px; right: 8px; }
+body.touch #tankBox { left: 8px; top: 8px; bottom: auto; padding: 6px 10px; }
+body.touch #tankIcon { width: 40px; height: 40px; }
+body.touch .bar { width: 150px; }
+body.touch #topbar { top: 8px; font-size: 12px; padding: 4px 10px; }
+body.touch #topbar > b { display: none; }
+body.touch #nextWave { top: 104px; }
+body.touch #waveBanner { font-size: 28px; }
+body.touch .panel { padding: 18px 22px; max-height: 94vh; overflow: auto; }
+body.touch .panel h1 { font-size: 26px; }
+body.touch .keys { font-size: 13px; }
+body.touch #gunReticle { width: 44px; height: 44px; margin: -22px 0 0 -22px; }
+.f-heal { color: #8dff9a; font-size: 20px !important; }
+@media (max-height: 520px) {
+  .panel { padding: 14px 20px !important; }
+  .panel h1 { font-size: 22px !important; }
+  .panel .sub { margin: 2px 0 8px; font-size: 13px; }
+  .keys td { padding: 2px 0; font-size: 12px; }
+  .tip { display: none; }
+  button.big { padding: 11px; font-size: 15px; margin-top: 10px; }
+  button.sec { padding: 8px; }
+  #resStats { margin: 8px 0 12px; font-size: 13px; }
+}

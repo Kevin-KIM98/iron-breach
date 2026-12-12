@@ -1,0 +1,340 @@
+// 탱크·포탄·충돌의 공용 규칙 (플레이어와 적이 같이 쓴다)
+import { CONFIG } from '../config.js';
+import {
+  DEG, clamp, rotateToward, approach, worldToLocal, localToWorld, dirFromYawPitch, solvePitch,
+} from './math.js';
+import { segmentBox, segmentSphere, armorCheck } from './combat.js';
+import { newId } from './map.js';
+
+export function emit(world, ev) { world.events.push(ev); }
+
+export function enemyCfg(type) {
+  const def = CONFIG.enemies[type];
+  const body = def.body === 'atgun' ? CONFIG.atgunBody : CONFIG.tanks[def.body];
+  return {
+    ...body, name: def.name, hp: def.hp, damage: def.damage, reload: def.reload,
+    maxSpeed: def.maxSpeed, reverseSpeed: def.maxSpeed * 0.5,
+    turnRate: def.turnRate, turretRate: def.turretRate,
+  };
+}
+
+export function makeTank(kind, team, cfg, x, z, yaw, extra = {}) {
+  const hp = extra.hp ?? cfg.hp;
+  return {
+    id: newId(), kind, team, cfg, label: extra.label || '', enemyType: extra.enemyType || null,
+    def: extra.enemyType ? CONFIG.enemies[extra.enemyType] : null,
+    x, z, yaw, speed: 0,
+    turretYaw: yaw, gunPitch: 0, desiredPitch: 0, outOfRange: false,
+    hp, maxHp: hp, alive: true,
+    reload: 0, recoil: 0, odo: 0,
+    ammo: 'AP', heAmmo: CONFIG.ammo.HE.start,
+    mgHeat: 0, mgCool: 0, mgLock: 0,
+    respawn: 0, wreckAge: 0, pop: { y: 0, vy: 0, rot: 0 },
+    spinRate: extra.spinRate || 0,
+    rail: extra.rail ? { ...extra.rail, s: 0, dir: 1 } : null,
+    home: { x, z, yaw },
+    ai: null,
+  };
+}
+
+export function allTanks(world) { return [world.player, ...world.targets, ...world.enemies]; }
+
+// ── 위치 도우미 ──
+export function turretPivot(t) {
+  const c = t.cfg.turret;
+  const [ox, oz] = localToWorld(0, -c.back, t.yaw);
+  return [t.x + ox, c.y, t.z + oz];
+}
+export function gunDir(t) { return dirFromYawPitch(t.turretYaw, t.gunPitch); }
+export function muzzlePos(t, d = gunDir(t)) {
+  const p = turretPivot(t);
+  const fx = Math.sin(t.turretYaw), fz = Math.cos(t.turretYaw);
+  const base = t.cfg.turret.l / 2 - 0.2;
+  const L = t.cfg.gunLength;
+  return [p[0] + fx * base + d[0] * L, p[1] + d[1] * L, p[2] + fz * base + d[2] * L];
+}
+export function hullBox(t) {
+  const h = t.cfg.hull;
+  return { x: t.x, y: h.y, z: t.z, yaw: t.yaw, hw: h.w / 2, hh: h.h / 2, hl: h.l / 2 };
+}
+export function tankBoxes(t) {
+  const tu = t.cfg.turret;
+  const piv = turretPivot(t);
+  return [
+    { part: 'hull', box: hullBox(t) },
+    { part: 'turret', box: { x: piv[0], y: tu.y, z: piv[2], yaw: t.turretYaw, hw: tu.w / 2, hh: tu.h / 2, hl: tu.l / 2 } },
+  ];
+}
+export function droneBox(d) {
+  const c = CONFIG.enemies.drone;
+  return { x: d.x, y: d.y, z: d.z, yaw: 0, hw: c.hw, hh: c.hh, hl: c.hl };
+}
+
+// ── 선분 충돌 (포탄·기관총·조준·시야 공용) ──
+// ignoreTeam: 같은 편 살아있는 탱크·드론은 통과 (아군 오사 없음). 잔해는 누구에게나 엄폐물.
+export function castSegment(world, p0, p1, ignoreId, ignoreTeam) {
+  let best = null;
+  const take = (t, kind, obj, extra) => { if (!best || t < best.t) best = { t, kind, obj, ...extra }; };
+  for (const tk of allTanks(world)) {
+    if (tk.id === ignoreId) continue;
+    if (tk.alive) {
+      if (ignoreTeam && tk.team === ignoreTeam) continue;
+      for (const { part, box } of tankBoxes(tk)) {
+        const h = segmentBox(p0, p1, box);
+        if (h) take(h.t, 'tank', tk, { part, hit: h });
+      }
+    } else {
+      const h = segmentBox(p0, p1, hullBox(tk));
+      if (h) take(h.t, 'wreck', tk, { hit: h });
+    }
+  }
+  for (const d of world.drones) {
+    if (!d.alive || (ignoreTeam && d.team === ignoreTeam)) continue;
+    const h = segmentBox(p0, p1, droneBox(d));
+    if (h) take(h.t, 'drone', d, { hit: h });
+  }
+  for (const w of world.walls) {
+    if (!w.alive) continue;
+    const h = segmentBox(p0, p1, w);
+    if (h) take(h.t, 'wall', w, { hit: h });
+  }
+  for (const c of world.crates) {
+    if (!c.alive) continue;
+    const h = segmentBox(p0, p1, c);
+    if (h) take(h.t, 'crate', c, { hit: h });
+  }
+  for (const r of world.rocks) {
+    const h = segmentSphere(p0, p1, [r.x, r.y, r.z], r.r);
+    if (h) take(h.t, 'rock', r, {});
+  }
+  if (p1[1] <= 0 && p0[1] > 0) take(p0[1] / (p0[1] - p1[1]), 'ground', null, {});
+  if (best) {
+    best.point = [p0[0] + (p1[0] - p0[0]) * best.t, p0[1] + (p1[1] - p0[1]) * best.t, p0[2] + (p1[2] - p0[2]) * best.t];
+  }
+  return best;
+}
+export function castRay(world, origin, dir, maxDist, ignoreId, ignoreTeam) {
+  const p1 = [origin[0] + dir[0] * maxDist, origin[1] + dir[1] * maxDist, origin[2] + dir[2] * maxDist];
+  return castSegment(world, origin, p1, ignoreId, ignoreTeam);
+}
+
+// ── 이동 ──
+export function moveTank(world, t, fwd, turn, dt) {
+  const c = t.cfg;
+  fwd = clamp(fwd || 0, -1, 1); turn = clamp(turn || 0, -1, 1);
+  const target = fwd > 0 ? fwd * c.maxSpeed : fwd * c.reverseSpeed;
+  const braking = target === 0 || (t.speed !== 0 && Math.sign(target) !== Math.sign(t.speed));
+  t.speed = approach(t.speed, target, (braking ? c.brake : c.accel) * dt);
+  t.yaw += turn * c.turnRate * DEG * dt;
+  const ox = t.x, oz = t.z;
+  t.x += Math.sin(t.yaw) * t.speed * dt;
+  t.z += Math.cos(t.yaw) * t.speed * dt;
+  resolveTankCollisions(world, t);
+  t.odo += Math.hypot(t.x - ox, t.z - oz);
+}
+
+// 목표 지점을 향해 포탑·포신을 돌린다 (탄도 낙차 자동 보정). 반환: 조준이 맞았는지
+export function aimTurretAt(t, point, dt, ammoKey = t.ammo) {
+  const c = t.cfg;
+  const piv = turretPivot(t);
+  const dx = point[0] - piv[0], dz = point[2] - piv[2];
+  const desiredYaw = Math.atan2(dx, dz);
+  const dist = Math.hypot(dx, dz);
+  const sol = solvePitch(CONFIG.ammo[ammoKey].speed, CONFIG.world.gravity, dist, point[1] - piv[1]);
+  t.outOfRange = sol === null || sol > c.gunMaxPitch * DEG;
+  t.desiredPitch = clamp(sol === null ? c.gunMaxPitch * DEG : sol, c.gunMinPitch * DEG, c.gunMaxPitch * DEG);
+  t.turretYaw = rotateToward(t.turretYaw, desiredYaw, c.turretRate * DEG * dt);
+  t.gunPitch = approach(t.gunPitch, t.desiredPitch, c.gunPitchRate * DEG * dt);
+  const tol = CONFIG.ai.aimTolerance * DEG;
+  return Math.abs(Math.atan2(Math.sin(desiredYaw - t.turretYaw), Math.cos(desiredYaw - t.turretYaw))) < tol
+    && Math.abs(t.gunPitch - t.desiredPitch) < tol;
+}
+
+// ── 발사 ──
+export function fireShell(world, t, errYaw = 0, errPitch = 0) {
+  const ammo = CONFIG.ammo[t.ammo];
+  const d = dirFromYawPitch(t.turretYaw + errYaw, t.gunPitch + errPitch);
+  const m = muzzlePos(t, gunDir(t));
+  if (world.shells.length >= CONFIG.shell.maxCount) world.shells.shift();
+  world.shells.push({
+    id: newId(), pos: m, vel: [d[0] * ammo.speed, d[1] * ammo.speed, d[2] * ammo.speed],
+    ammo: t.ammo, owner: t.id, team: t.team, age: 0, damage: t.cfg.damage * ammo.damageMul,
+  });
+  t.reload = t.cfg.reload;
+  t.recoil = 1;
+  if (t === world.player) world.stats.shots++;
+  emit(world, { type: 'fire', pos: m, dir: d, ammo: t.ammo, id: t.id, player: t === world.player });
+  if (t.ammo === 'HE') {
+    t.heAmmo--;
+    if (t.heAmmo <= 0) { t.heAmmo = 0; t.ammo = 'AP'; emit(world, { type: 'ammo', ammo: 'AP', empty: true }); }
+  }
+}
+
+export function shellHit(world, s, hit) {
+  const pos = hit.point;
+  const ammo = CONFIG.ammo[s.ammo];
+  const byPlayer = s.owner === world.player.id;
+  let direct = null;
+  if (hit.kind === 'tank') {
+    const tk = hit.obj;
+    direct = tk;
+    if (byPlayer) world.stats.hits++;
+    const arm = armorCheck(hit.hit, s.ammo, tk.def && tk.def.frontRicochet);
+    if (arm.ricochet) {
+      if (byPlayer) world.stats.ricochets++;
+      emit(world, { type: 'ricochet', pos, id: tk.id, angle: arm.angle, part: hit.part, byPlayer });
+    } else {
+      const dmg = Math.round(s.damage * arm.mul);
+      emit(world, { type: 'hit', pos, id: tk.id, dmg, face: arm.face, angle: arm.angle, part: hit.part, ammo: s.ammo, byPlayer });
+      applyDamage(world, tk, dmg, s.owner, pos);
+    }
+    if (byPlayer) world.hitstop = CONFIG.feel.hitstop;
+  } else if (hit.kind === 'drone') {
+    if (byPlayer) world.stats.hits++;
+    emit(world, { type: 'hit', pos, id: hit.obj.id, dmg: Math.round(s.damage), face: 'side', angle: 0, part: 'drone', byPlayer });
+    damageDrone(world, hit.obj, s.damage);
+  } else if (hit.kind === 'wall') {
+    emit(world, { type: 'impact', pos, kind: 'wall' });
+    damageStatic(world, hit.obj, s.damage, 'wall');
+  } else if (hit.kind === 'crate') {
+    emit(world, { type: 'impact', pos, kind: 'crate' });
+    damageStatic(world, hit.obj, 999, 'crate');
+  } else {
+    emit(world, { type: 'impact', pos, kind: hit.kind });
+  }
+  if (ammo.splash > 0) explode(world, pos, ammo.splash, s.damage * 0.5, s.team, s.owner, direct, hit.obj);
+}
+
+// 범위 피해. team 과 다른 편만 맞는다
+// minFrac: 가장자리에서도 남는 피해 비율 (0 = 가장자리 0)
+export function explode(world, pos, radius, maxDmg, team, ownerId, skipTank, skipStatic, minFrac = 0) {
+  emit(world, { type: 'explosion', pos, radius });
+  for (const tk of allTanks(world)) {
+    if (!tk.alive || tk === skipTank || tk.id === ownerId || tk.team === team) continue;
+    const reach = radius + tk.cfg.radius * 0.5;
+    const d = Math.hypot(tk.x - pos[0], 1 - pos[1], tk.z - pos[2]);
+    if (d < reach) {
+      const dmg = Math.round(maxDmg * (minFrac + (1 - minFrac) * clamp(1 - d / reach, 0, 1)));
+      if (dmg > 0) {
+        emit(world, { type: 'splash', pos: [tk.x, 2, tk.z], id: tk.id, dmg });
+        applyDamage(world, tk, dmg, ownerId, pos);
+      }
+    }
+  }
+  for (const d of world.drones) {
+    if (!d.alive || d.team === team) continue;
+    if (Math.hypot(d.x - pos[0], d.y - pos[1], d.z - pos[2]) < radius) damageDrone(world, d, maxDmg);
+  }
+  for (const w of world.walls) {
+    if (w.alive && w !== skipStatic && Math.hypot(w.x - pos[0], w.z - pos[2]) < radius + w.hw) damageStatic(world, w, maxDmg, 'wall');
+  }
+  for (const c of world.crates) {
+    if (c.alive && Math.hypot(c.x - pos[0], c.z - pos[2]) < radius) damageStatic(world, c, 999, 'crate');
+  }
+}
+
+export function applyDamage(world, tk, dmg, sourceId, fromPos) {
+  if (!tk.alive || dmg <= 0) return;
+  if (tk === world.player && world.godMode) dmg = 0;
+  tk.hp -= dmg;
+  if (tk !== world.player) world.stats.damage += dmg;
+  else {
+    world.stats.taken += dmg;
+    emit(world, { type: 'playerHit', dmg, from: fromPos ? [fromPos[0], fromPos[2]] : null });
+  }
+  if (tk.hp <= 0) {
+    tk.hp = 0; tk.alive = false; tk.speed = 0;
+    tk.pop = { y: 0, vy: CONFIG.target.popVy, rot: 0 };
+    tk.wreckAge = 0;
+    emit(world, { type: 'destroyed', id: tk.id, pos: [tk.x, 1.5, tk.z], enemyType: tk.enemyType });
+    if (tk === world.player) {
+      world.state = 'lost';
+      emit(world, { type: 'gameOver', won: false });
+    } else {
+      world.stats.kills++;
+      if (tk.kind === 'target') tk.respawn = CONFIG.target.respawn;
+      if (tk.def) world.scrap += tk.def.scrap;
+    }
+  }
+}
+
+export function damageDrone(world, d, dmg) {
+  if (!d.alive) return;
+  d.hp -= dmg;
+  if (d.hp <= 0) {
+    d.alive = false;
+    world.stats.kills++;
+    world.scrap += CONFIG.enemies.drone.scrap;
+    emit(world, { type: 'droneDown', id: d.id, pos: [d.x, d.y, d.z] });
+  }
+}
+
+export function damageStatic(world, o, dmg, kind) {
+  if (!o.alive) return;
+  o.hp -= dmg;
+  if (o.hp <= 0) {
+    o.hp = 0; o.alive = false;
+    emit(world, { type: 'broken', kind, id: o.id, pos: [o.x, o.y, o.z] });
+  }
+}
+
+// ── 몸체 충돌 ──
+function pushOutOfBox(t, b, r) {
+  const [lx, lz] = worldToLocal(t.x - b.x, t.z - b.z, b.yaw);
+  const cx = clamp(lx, -b.hw, b.hw), cz = clamp(lz, -b.hl, b.hl);
+  const dx = lx - cx, dz = lz - cz;
+  const d = Math.hypot(dx, dz);
+  if (d >= r) return null;
+  if (d < 1e-6) {
+    const px = b.hw - Math.abs(lx), pz = b.hl - Math.abs(lz);
+    if (px < pz) return push(t, b, (Math.sign(lx) || 1) * (px + r), 0);
+    return push(t, b, 0, (Math.sign(lz) || 1) * (pz + r));
+  }
+  return push(t, b, dx / d * (r - d), dz / d * (r - d));
+}
+function push(t, b, lx, lz) {
+  const [wx, wz] = localToWorld(lx, lz, b.yaw);
+  t.x += wx; t.z += wz;
+  const len = Math.hypot(wx, wz) || 1;
+  return [wx / len, wz / len];
+}
+
+export function resolveTankCollisions(world, t) {
+  const r = t.cfg.radius;
+  const normals = [];
+  t.blocked = false;
+  for (const rk of world.rocks) {
+    const dx = t.x - rk.x, dz = t.z - rk.z;
+    const d = Math.hypot(dx, dz), min = r + rk.r * 0.85;
+    if (d < min && d > 1e-6) {
+      t.x += dx / d * (min - d); t.z += dz / d * (min - d);
+      normals.push([dx / d, dz / d]);
+    }
+  }
+  for (const w of world.walls) {
+    if (!w.alive) continue;
+    const n = pushOutOfBox(t, w, r);
+    if (n) normals.push(n);
+  }
+  for (const o of allTanks(world)) {
+    if (o === t) continue;
+    const h = o.cfg.hull;
+    if (Math.abs(o.x - t.x) > 12 || Math.abs(o.z - t.z) > 12) continue;
+    const n = pushOutOfBox(t, { x: o.x, z: o.z, yaw: o.yaw, hw: h.w / 2, hl: h.l / 2 }, r * 0.8);
+    if (n) normals.push(n);
+  }
+  for (const c of world.crates) {
+    if (!c.alive) continue;
+    if (Math.hypot(t.x - c.x, t.z - c.z) < r + 0.7) {
+      c.alive = false; c.hp = 0;
+      emit(world, { type: 'broken', kind: 'crate', id: c.id, pos: [c.x, c.y, c.z], crushed: true });
+    }
+  }
+  const H = world.half - r;
+  if (Math.abs(t.x) > H) { t.x = clamp(t.x, -H, H); normals.push([-Math.sign(t.x), 0]); }
+  if (Math.abs(t.z) > H) { t.z = clamp(t.z, -H, H); normals.push([0, -Math.sign(t.z)]); }
+  const hx = Math.sin(t.yaw) * Math.sign(t.speed), hz = Math.cos(t.yaw) * Math.sign(t.speed);
+  for (const n of normals) {
+    if (hx * n[0] + hz * n[1] < -0.3) { t.speed *= 0.85; t.blocked = true; }
+  }
+}

@@ -4,8 +4,11 @@ import { CONFIG } from '../js/config.js';
 import { DEG, solvePitch } from '../js/sim/math.js';
 import { segmentBox, armorCheck } from '../js/sim/combat.js';
 import {
-  createWorld, stepWorld, turretPivot, muzzlePos, predictImpact, castRay,
+  createWorld, stepWorld, turretPivot, muzzlePos, predictImpact, castRay, applyDamage, fireShell,
 } from '../js/sim/world.js';
+import { difficulty, spawnEnemy, spawnDrone } from '../js/sim/ai.js';
+import { composeWave, waveCount, startWave, fieldCount } from '../js/sim/waves.js';
+import { aimTurretAt } from '../js/sim/core.js';
 
 const DT = 1 / CONFIG.sim.hz;
 let pass = 0, fail = 0;
@@ -225,6 +228,205 @@ console.log('\n[성능]');
   const ms = (performance.now() - t0) / (20 * 60);
   check('시뮬레이션 1스텝 1ms 미만', ms < 1, `${ms.toFixed(3)}ms`);
   check('포탄 수가 상한(40)을 넘지 않는다', w.shells.length <= CONFIG.shell.maxCount);
+}
+
+// ════════════════════ M2: 적 AI · 웨이브 · 승패 ════════════════════
+// 빈 평지 (웨이브 진행 없음)
+function arena() {
+  const w = createWorld({ mode: 'waves' });
+  w.walls = []; w.rocks = []; w.crates = []; w.wave = null;
+  return w;
+}
+function firesBy(w, id) { return w.events.filter(e => e.type === 'fire' && e.id === id); }
+function runLog(w, input, seconds, onStep) {
+  const n = Math.round(seconds / DT);
+  for (let i = 0; i < n; i++) {
+    stepWorld(w, typeof input === 'function' ? input(i) : input, DT);
+    if (onStep) onStep(i * DT + DT);
+  }
+}
+
+console.log('\n[M2 적 AI]');
+{
+  const w = arena(); w.godMode = true;
+  const e = spawnEnemy(w, 'main', 0, 80, Math.PI);  // 플레이어(0,-12)에서 92m
+  run(w, {}, 15);
+  const d = Math.hypot(e.x - w.player.x, e.z - w.player.z);
+  check('주력 전차가 사거리(70m) 안으로 다가와 실제로 쏜다', firesBy(w, e.id).length > 0 && d <= 72, `거리 ${d.toFixed(1)}, 발사 ${firesBy(w, e.id).length}`);
+}
+{
+  const w = arena();
+  const e = spawnEnemy(w, 'atgun', 0, 160, Math.PI);   // 172m: 시야(150) 밖
+  run(w, {}, 8);
+  check('시야 밖(150m 넘음)의 대전차포는 쏘지 않는다', firesBy(w, e.id).length === 0);
+  const w2 = arena();
+  const e2 = spawnEnemy(w2, 'atgun', 0, 60, Math.PI);
+  w2.walls = [{ id: 1, x: 0, z: 20, yaw: 0, hw: 8, hh: 2.5, hl: 0.5, y: 2.5, hp: 99999, maxHp: 99999, alive: true }];
+  run(w2, {}, 8);
+  check('벽에 가려 안 보이면 쏘지 않는다', firesBy(w2, e2.id).length === 0);
+}
+{
+  const w = arena(); w.godMode = true;
+  const e = spawnEnemy(w, 'main', 0, 40, Math.PI);   // 52m, 정면으로 마주봄
+  let first = null;
+  runLog(w, {}, 4, (t) => { if (first === null && firesBy(w, e.id).length) first = t; });
+  check(`발견 후 반응 시간(${difficulty(1).react}초) 전에는 쏘지 않는다`, first !== null && first >= difficulty(1).react, `첫 발사 ${first && first.toFixed(2)}초`);
+}
+{
+  const w = arena(); w.godMode = true;
+  const e = spawnEnemy(w, 'scout', 0, 70, Math.PI);
+  run(w, {}, 14);
+  const p = w.player;
+  const toX = e.x - p.x, toZ = e.z - p.z, d = Math.hypot(toX, toZ);
+  const front = (Math.sin(p.yaw) * toX + Math.cos(p.yaw) * toZ) / d; // 1 = 정면
+  check('정찰 경전차가 정면이 아닌 측면·후방으로 돌아 들어온다', front < 0.3, `정면 성분 ${front.toFixed(2)}`);
+}
+{
+  const box = { x: 0, y: 1, z: 0, yaw: 0, hw: 1.9, hh: 0.75, hl: 3.5 };
+  const a = 65 * DEG, p1 = [0.2, 1, 3.5];
+  const h = segmentBox([p1[0] - Math.sin(a) * 5, 1, p1[2] + Math.cos(a) * 5], [p1[0] + Math.sin(a) * 0.5, 1, p1[2] - Math.cos(a) * 0.5], box);
+  check('중전차 정면은 60°만 넘어도 도탄 (일반은 70°)', h && armorCheck(h, 'AP', 60).ricochet && !armorCheck(h, 'AP').ricochet);
+}
+{
+  const w = arena(); w.godMode = true;
+  const e = spawnEnemy(w, 'atgun', 0, 60, Math.PI);
+  let warnT = null, fireT = null;
+  runLog(w, {}, 10, (t) => {
+    if (warnT === null && w.events.some(ev => ev.type === 'atWarn' && ev.id === e.id)) warnT = t;
+    if (fireT === null && firesBy(w, e.id).length) fireT = t;
+  });
+  check('대전차포는 발사 1초 전에 조준선 경고를 보낸다', warnT !== null && fireT !== null && fireT - warnT >= 0.99, `경고 ${warnT}, 발사 ${fireT}`);
+}
+{
+  const w = arena();
+  spawnDrone(w, 0, 30);
+  run(w, {}, 6);
+  check('자폭 드론이 다가와 터지면 내 체력이 준다', w.events.some(e => e.type === 'droneBoom') && w.player.hp < w.player.maxHp, `hp ${w.player.hp}`);
+  const w2 = arena();
+  const dr = spawnDrone(w2, 0, 60);
+  run(w2, () => ({ aimPoint: dr.alive ? [dr.x, dr.y, dr.z] : null, mg: true }), 5);
+  check('기관총으로 자폭 드론을 격추할 수 있다', w2.events.some(e => e.type === 'droneDown') && w2.player.hp === w2.player.maxHp, `hp ${w2.player.hp}`);
+}
+{
+  const w = arena();
+  const a = spawnEnemy(w, 'main', 0, 40, Math.PI);
+  const b = spawnEnemy(w, 'main', 0, 14, Math.PI);
+  b.ai.losT = 999; a.ai.losT = 999;
+  for (let i = 0; i < 120; i++) aimTurretAt(a, [0, 1, -12], DT);
+  fireShell(w, a);
+  run(w, {}, 1);
+  check('적 포탄은 다른 적을 다치게 하지 않는다 (아군 오사 없음)', b.hp === b.maxHp && w.player.hp < w.player.maxHp, `b ${b.hp}, 나 ${w.player.hp}`);
+}
+{
+  const d1 = difficulty(1), d15 = difficulty(15);
+  const D = CONFIG.difficulty;
+  check(`난이도: 조준 오차 ${D.aimErrStart}° → ${D.aimErrEnd}°, 반응 ${D.reactStart} → ${D.reactEnd}초`, Math.abs(d1.aimErr - D.aimErrStart) < 1e-9 && Math.abs(d15.aimErr - D.aimErrEnd) < 1e-9 && Math.abs(d1.react - D.reactStart) < 1e-9 && Math.abs(d15.react - D.reactEnd) < 1e-9 && d15.aimErr < d1.aimErr);
+  check('난이도: 예측 조준 0% → 50%(5) → 80%(10)', difficulty(4).lead === 0 && difficulty(5).lead === 0.5 && difficulty(10).lead === 0.8);
+}
+
+{
+  const w = arena(); w.godMode = true;
+  const es = [-30, -15, 0, 15, 30].map(x => spawnEnemy(w, 'main', x, 45, Math.PI));
+  const shooters = new Set();
+  run(w, {}, 12);
+  for (const e of w.events) if (e.type === 'fire' && !e.player) shooters.add(e.id);
+  let maxAtOnce = 0;
+  const w2 = arena(); w2.godMode = true;
+  [-30, -15, 0, 15, 30].forEach(x => spawnEnemy(w2, 'main', x, 45, Math.PI));
+  const recent = [];
+  runLog(w2, {}, 12, (t) => {
+    for (const e of w2.events) if (e.type === 'fire' && !e.player) recent.push([t, e.id]);
+    w2.events.length = 0;
+    const ids = new Set(recent.filter(([tt]) => t - tt < CONFIG.enemies.main.reload * 0.9).map(([, id]) => id));
+    maxAtOnce = Math.max(maxAtOnce, ids.size);
+  });
+  check(`동시에 나를 쏘는 적 전차는 ${CONFIG.ai.maxShooters}대까지`, maxAtOnce <= CONFIG.ai.maxShooters && maxAtOnce >= 1, `최대 ${maxAtOnce}`);
+  void es; void shooters;
+}
+
+console.log('\n[M2 웨이브]');
+{
+  let ok = true, rule = true;
+  const rng = () => 0.5;
+  for (let n = 1; n <= 15; n++) {
+    const q = composeWave(n, rng);
+    if (q.length !== Math.round(4 + 1.6 * n)) ok = false;
+    if (n < 4 && q.includes('heavy')) rule = false;
+    if (n < 3 && q.includes('atgun')) rule = false;
+    if (n < 6 && q.includes('drone')) rule = false;
+  }
+  check('웨이브 n의 적 수 = 4 + 1.6×n', ok);
+  check('중전차는 4, 대전차포는 3, 드론은 6웨이브부터 나온다', rule);
+}
+{
+  const w = createWorld({ mode: 'waves' });
+  w.godMode = true;
+  w.wave.n = 13; w.wave.timer = 0;
+  let maxField = 0;
+  runLog(w, {}, 60, () => { maxField = Math.max(maxField, fieldCount(w)); });
+  check('필드의 적은 동시에 16을 넘지 않는다', maxField <= 16 && maxField >= 10, `최대 ${maxField}`);
+}
+{
+  const w = createWorld({ mode: 'waves' });
+  run(w, {}, CONFIG.waves.firstDelay + 0.1);
+  check(`첫 웨이브는 ${CONFIG.waves.firstDelay}초 뒤 시작한다`, w.wave.n === 1 && w.wave.phase === 'active');
+  w.wave.queue = [];
+  for (const e of w.enemies) applyDamage(w, e, 9999);
+  w.drones = [];
+  w.events = [];
+  run(w, {}, DT);
+  check('적을 모두 없애면 웨이브가 끝나고 정비 시간 20초가 시작된다', w.wave.phase === 'break' && Math.abs(w.wave.timer - 20) < 0.1 && w.events.some(e => e.type === 'waveClear'));
+  check('정비 시간에 보급 상자가 생긴다', w.pickups.length >= 2);
+  run(w, { nextWave: true }, DT);
+  check('"다음 웨이브" 입력으로 바로 시작할 수 있다', w.wave.n === 2 && w.wave.phase === 'active');
+}
+{
+  const w = createWorld({ mode: 'waves' });
+  w.events = [];
+  applyDamage(w, w.player, 9999);
+  check('내 체력이 0이 되면 패배(게임 오버)', w.state === 'lost' && w.events.some(e => e.type === 'gameOver' && !e.won));
+  const w2 = createWorld({ mode: 'waves' });
+  w2.wave.n = 14; startWave(w2); w2.wave.queue = [];
+  run(w2, {}, DT);
+  check('웨이브 15를 클리어하면 승리', w2.state === 'won' && w2.events.some(e => e.type === 'gameOver' && e.won));
+}
+{
+  const w = createWorld({ mode: 'waves' });
+  const p = w.player;
+  p.hp = 200;
+  w.pickups = [{ id: 1, type: 'repair', x: p.x, z: p.z }, { id: 2, type: 'ammo', x: p.x, z: p.z }];
+  const he = p.heAmmo;
+  run(w, {}, DT);
+  check('수리 상자는 체력을 30% 회복, 탄약 상자는 고폭탄 +3', p.hp === 200 + 150 && p.heAmmo === he + 3, `hp ${p.hp}, HE ${p.heAmmo}`);
+}
+
+console.log('\n[M2 실제 맵]');
+{
+  const w = createWorld({ mode: 'waves' });
+  w.godMode = true; w.wave = null;
+  const es = w.gates.map(([x, z]) => spawnEnemy(w, 'main', x, z, Math.atan2(-x, -z)));
+  es.push(spawnEnemy(w, 'main', -80, 80, 0), spawnEnemy(w, 'main', 80, -80, 0));
+  run(w, {}, 45);
+  const near = es.filter(e => Math.hypot(e.x - w.player.x, e.z - w.player.z) < 75 || e.ai.los).length;
+  check('맵 구석·건물 뒤에서 출발한 적도 45초 안에 다가온다 (6대 중 5대 이상)', near >= 5, `${near}/6`);
+}
+{
+  // 간단한 플레이어 봇으로 실제 웨이브를 돌려 본다 (무적)
+  const w = createWorld({ mode: 'waves' });
+  w.godMode = true;
+  const bot = () => {
+    const p = w.player;
+    let best = null, bd = 1e9;
+    for (const e of w.enemies) if (e.alive) { const d = Math.hypot(e.x - p.x, e.z - p.z); if (d < bd) { bd = d; best = [e.x, 1.0, e.z]; } }
+    for (const d of w.drones) { const dd = Math.hypot(d.x - p.x, d.z - p.z); if (dd < bd) { bd = dd; best = [d.x, d.y, d.z]; } }
+    return { aimPoint: best, fire: !!best, mg: !!best && bd < 40, nextWave: true };
+  };
+  let t0 = performance.now(), steps = 0;
+  runLog(w, bot, 600, () => { steps++; });
+  const ms = (performance.now() - t0) / steps;
+  check('봇이 무적으로 싸우면 10분 안에 웨이브 4 이상 진행된다 (전체 흐름 확인)', w.wave.n >= 4, `웨이브 ${w.wave.n}, 격파 ${w.stats.kills}`);
+  check('실전 시뮬레이션 1스텝 평균 1.5ms 미만', ms < 1.5, `${ms.toFixed(3)}ms`);
+  check('격파하면 스크랩이 쌓인다', w.scrap > 0, `${w.scrap}`);
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);

@@ -2,8 +2,11 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>IRON BREACH — M1 사격장</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#1b1814">
+<title>IRON BREACH</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="css/style.css">
 </head>
@@ -19,9 +22,13 @@
   </div>
   <div id="range">— m</div>
   <div id="scope"><div class="lens"><span class="h"></span><span class="v"></span><span class="mils"></span></div></div>
+  <div id="hitDirs"></div>
+  <div id="dmgFlash"></div>
 
-  <!-- 위 가운데 -->
-  <div id="topbar"><b>IRON BREACH</b> · M1 사격장 <span class="hint">H 조작법</span></div>
+  <!-- 위 가운데: 웨이브 -->
+  <div id="topbar"><b>IRON BREACH</b> <span id="modeText">M1 사격장</span><span id="scrap"></span></div>
+  <button id="nextWave">다음 웨이브 바로 시작 <kbd>Enter</kbd></button>
+  <div id="waveBanner"></div>
 
   <!-- 오른쪽 위: 레이더 + 기록 -->
   <div id="radarBox"><canvas id="radar" width="320" height="320"></canvas></div>
@@ -31,7 +38,7 @@
     <div><span>명중률</span><b id="sAcc">—</b></div>
     <div><span>도탄</span><b id="sRic">0</b></div>
     <div><span>격파</span><b id="sKills">0</b></div>
-    <div><span>총 피해</span><b id="sDmg">0</b></div>
+    <div><span>준 피해</span><b id="sDmg">0</b></div>
   </div>
 
   <!-- 왼쪽 아래: 내 탱크 -->
@@ -58,25 +65,53 @@
   <div id="toast"></div>
 </div>
 
+<!-- 폰 터치 조작 -->
+<div id="touch">
+  <div id="aimZone"></div>
+  <div id="stickZone"><div id="stickBase"><div id="stickKnob"></div></div></div>
+  <button id="tPause" aria-label="일시정지">II</button>
+  <button id="tSight">조준경</button>
+  <button id="tAmmo">철갑탄</button>
+  <button id="tMg">기관총<i></i></button>
+  <button id="tFire"><svg viewBox="0 0 64 64"><circle class="ring" cx="32" cy="32" r="29"/></svg><span>발사</span></button>
+</div>
+<div id="rotateHint">가로로 돌려 주세요</div>
+
 <div id="overlay" class="show">
   <div class="panel">
     <h1>IRON BREACH</h1>
-    <p class="sub">M1 사격장 — 조작과 사격 손맛 확인</p>
-    <table class="keys">
-      <tr><td><kbd>W</kbd><kbd>S</kbd></td><td>전진 · 후진</td></tr>
-      <tr><td><kbd>A</kbd><kbd>D</kbd></td><td>차체 회전 (제자리 회전 가능)</td></tr>
-      <tr><td>마우스</td><td>포탑 조준 (포탑은 천천히 따라옴)</td></tr>
-      <tr><td>좌클릭</td><td>주포 발사 (장전 2초)</td></tr>
+    <p class="sub" id="subText">3인칭 탱크 웨이브 서바이벌</p>
+    <table class="keys pc-only">
+      <tr><td><kbd>W</kbd><kbd>S</kbd> <kbd>A</kbd><kbd>D</kbd></td><td>전진·후진 · 차체 회전</td></tr>
+      <tr><td>마우스 · 좌클릭</td><td>포탑 조준 · 주포 발사 (장전 2초)</td></tr>
       <tr><td>우클릭 누르기</td><td>조준경 시점 (1인칭, 줌)</td></tr>
-      <tr><td><kbd>Space</kbd></td><td>동축 기관총 (과열 주의)</td></tr>
+      <tr><td><kbd>Space</kbd></td><td>기관총 (드론 격추, 과열 주의)</td></tr>
       <tr><td><kbd>1</kbd><kbd>2</kbd></td><td>철갑탄 · 고폭탄</td></tr>
-      <tr><td><kbd>Shift</kbd></td><td>포탑 고정하고 둘러보기</td></tr>
-      <tr><td>휠</td><td>카메라 거리</td></tr>
+      <tr><td><kbd>Shift</kbd> · 휠</td><td>포탑 고정하고 둘러보기 · 카메라 거리</td></tr>
+      <tr><td><kbd>Enter</kbd></td><td>정비 시간에 다음 웨이브 바로 시작</td></tr>
     </table>
-    <p class="tip">표적은 정면 0.7배 · 측면 1.0배 · <b>후면 1.5배</b> 피해. 너무 비스듬히 맞으면 <b>도탄</b>.<br>
-      조준 원 색: <span class="g">초록 관통</span> · <span class="y">노랑 도탄 위험</span> · <span class="r">빨강 사거리 밖</span></p>
-    <button id="start">클릭해서 시작</button>
+    <table class="keys touch-only">
+      <tr><td>왼쪽 아래 끌기</td><td>이동 (위=전진, 좌우=회전)</td></tr>
+      <tr><td>오른쪽 화면 끌기</td><td>포탑 조준</td></tr>
+      <tr><td>발사</td><td>주포 (장전 2초)</td></tr>
+      <tr><td>기관총 누르기</td><td>드론 격추 (과열 주의)</td></tr>
+      <tr><td>탄 교체 · 조준경</td><td>철갑/고폭 · 1인칭 줌</td></tr>
+    </table>
+    <p class="tip">정면 0.7배 · 측면 1.0배 · <b>후면 1.5배</b> 피해. 너무 비스듬히 맞으면 <b>도탄</b>.<br>
+      조준 원: <span class="g">초록 관통</span> · <span class="y">노랑 도탄 위험</span> · <span class="r">빨강 사거리 밖</span><br>
+      <span class="r">빨간 조준선</span>이 보이면 1초 뒤 대전차포가 쏩니다. 피하세요.</p>
+    <button id="startWaves" class="big">웨이브 서바이벌 시작</button>
+    <button id="startRange" class="sec">사격장 연습</button>
     <p id="err"></p>
+  </div>
+</div>
+
+<div id="result">
+  <div class="panel">
+    <h1 id="resTitle">패배</h1>
+    <div id="resStats"></div>
+    <button id="again" class="big">다시 하기</button>
+    <button id="toOther" class="sec">사격장 연습</button>
   </div>
 </div>
 

@@ -59,11 +59,13 @@ export function impactAngleDeg(d, n) {
 }
 
 // 장갑 판정: { face, angle, ricochet, mul }
-export function armorCheck(hit, ammoKey, ricochetAngle = CONFIG.armor.ricochetAngle) {
+// frontRicochet: 정면 장갑이 더 단단한 전차(중전차)는 정면 도탄 각도가 더 작다
+export function armorCheck(hit, ammoKey, frontRicochet) {
   const face = faceOf(hit.n);
   const angle = impactAngleDeg(hit.d, hit.n);
   const ammo = CONFIG.ammo[ammoKey];
-  const ricochet = !!(ammo && ammo.ricochet && angle > ricochetAngle);
+  const limit = face === 'front' && frontRicochet ? frontRicochet : CONFIG.armor.ricochetAngle;
+  const ricochet = !!(ammo && ammo.ricochet && angle > limit);
   const mul = ricochet ? 0 : CONFIG.armor[face];
   return { face, angle, ricochet, mul };
 }

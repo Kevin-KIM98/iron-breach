@@ -6,6 +6,7 @@ export const CONFIG = {
 
   world: {
     halfSize: 130,          // 사격장 경계 (±130m)
+    mapHalf: 100,           // 폐허의 교차로 경계 (±100m → 200×200m)
     gravity: 9.8,
   },
 
@@ -67,9 +68,65 @@ export const CONFIG = {
   camera: {
     fov: 65, sightFov: 18,
     dist: 13, minDist: 7, maxDist: 20, height: 2.6,
-    sens: 0.0022, sightSens: 0.0008,
+    sens: 0.0022, sightSens: 0.0008, touchMul: 2.4,   // 터치 드래그는 마우스보다 크게 돌게
     minPitch: -25, maxPitch: 35,
   },
 
   perf: { maxParticles: 300, trackMarks: 200, maxTracers: 60 },
+
+  // ── M2: 적 ─────────────────────────────────────────────
+  // body = 차체 크기를 빌려 올 탱크 종류 (atgun 은 아래 atgunBody)
+  enemies: {
+    scout: { name: '정찰 경전차', body: 'light', hp: 150, damage: 25, reload: 1.5, maxSpeed: 15, turnRate: 80, turretRate: 90,
+      sight: 120, range: 70, scrap: 10, flankDist: 30 },
+    main: { name: '주력 전차', body: 'medium', hp: 300, damage: 45, reload: 2.5, maxSpeed: 10, turnRate: 50, turretRate: 55,
+      sight: 120, range: 70, scrap: 20, ringDist: 50, relocate: 12 },
+    heavy: { name: '중전차', body: 'heavy', hp: 650, damage: 80, reload: 3.5, maxSpeed: 6, turnRate: 30, turretRate: 30,
+      sight: 120, range: 60, scrap: 40, frontRicochet: 60 },
+    atgun: { name: '대전차포', body: 'atgun', hp: 200, damage: 90, reload: 4.0, maxSpeed: 0, turnRate: 0, turretRate: 40,
+      sight: 150, range: 150, scrap: 30, warn: 1.0 },
+    drone: { name: '자폭 드론', hp: 40, damage: 60, speed: 20, splash: 4, splashMin: 0.6, trigger: 3, fuse: 0.5, cruiseY: 4.5, diveDist: 15, scrap: 5,
+      hw: 0.6, hh: 0.3, hl: 0.6 },
+  },
+  atgunBody: {
+    hp: 200, damage: 90, reload: 4.0, maxSpeed: 0, reverseSpeed: 0, accel: 0, brake: 0,
+    turnRate: 0, turretRate: 40, gunPitchRate: 15, gunMinPitch: -5, gunMaxPitch: 15, radius: 1.8,
+    hull: { w: 2.2, h: 0.6, l: 2.4, y: 0.3 },
+    turret: { w: 2.2, h: 1.3, l: 0.5, y: 1.15, back: 0 },
+    gunLength: 3.4,
+  },
+
+  ai: {
+    losInterval: 0.2,       // 시야 확인 주기(초)
+    alertTime: 6,           // 놓친 뒤 마지막 위치를 기억하는 시간
+    aimTolerance: 2.0,      // 이 각도(°) 안으로 포탑이 맞으면 발사
+    probeDist: 9,           // 장애물 감지 거리
+    probeAngle: 40,         // 좌우 탐색 각도
+    stuckCheck: 2.0, stuckMove: 1.0, reverseTime: 1.2,
+    wreckMax: 10,           // 잔해 최대 개수 (넘으면 오래된 것부터 사라짐)
+    maxShooters: 2,         // 동시에 나를 쏠 수 있는 적 전차 수 (가까운 순, 대전차포 제외) — 밸런스용
+  },
+
+  // 난이도: 웨이브 1 → 15 로 선형 변화
+  difficulty: {
+    aimErrStart: 8, aimErrEnd: 2,
+    reactStart: 1.0, reactEnd: 0.4,
+    lead: [[1, 0], [5, 0.5], [10, 0.8]],   // [이 웨이브부터, 예측 조준 비율]
+  },
+
+  waves: {
+    max: 15,
+    firstDelay: 5,          // 첫 웨이브까지 대기
+    breakTime: 20,          // 웨이브 사이 정비 시간
+    baseCount: 4, perWave: 1.6,
+    maxField: 16,           // 필드 동시 최대
+    spawnInterval: 3,
+    scoutShare: 0.3,
+    heavyFrom: 4, heavyShare: 0.1, heavyShareGrow: 0.02, heavyShareMax: 0.3,
+    atgunFrom: 3, atgunEvery: 4, atgunMax: 3,
+    droneFrom: 6, droneShare: 0.15,
+    noWreckBonus: 50,
+  },
+
+  pickups: { repair: 0.3, ammo: 3, radius: 3.2, perBreak: { repair: 2, ammo: 1 } },
 };
