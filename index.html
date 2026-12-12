@@ -27,7 +27,6 @@
 
   <!-- 위 가운데: 웨이브 -->
   <div id="topbar"><b>IRON BREACH</b> <span id="modeText">M1 사격장</span><span id="scrap"></span></div>
-  <button id="nextWave">다음 웨이브 바로 시작 <kbd>Enter</kbd></button>
   <div id="waveBanner"></div>
 
   <!-- 오른쪽 위: 레이더 + 기록 -->
@@ -75,7 +74,31 @@
   <button id="tMg">기관총<i></i></button>
   <button id="tFire"><svg viewBox="0 0 64 64"><circle class="ring" cx="32" cy="32" r="29"/></svg><span>발사</span></button>
 </div>
+<!-- 정비 시간 버튼: 터치 조준 영역보다 위에 있어야 폰에서 눌린다 -->
+<div id="breakBtns">
+  <button id="shopBtn">정비소 열기 <kbd>B</kbd></button>
+  <button id="nextWave">다음 웨이브 시작 <kbd>Enter</kbd></button>
+</div>
 <div id="rotateHint">가로로 돌려 주세요</div>
+
+<!-- 정비소 (웨이브 사이 정비 시간) -->
+<div id="shop">
+  <div class="shopPanel">
+    <div class="shopHead">
+      <h2>정비소</h2>
+      <span id="shopMsg"></span>
+      <span id="shopTimer"></span>
+      <b id="shopScrap">스크랩 0</b>
+    </div>
+    <div class="shopBody">
+      <div id="shopItems" class="shopGrid"></div>
+    </div>
+    <div class="shopFoot">
+      <button id="shopClose" class="sec">닫고 전장으로</button>
+      <button id="shopNext" class="big">다음 웨이브 시작</button>
+    </div>
+  </div>
+</div>
 
 <div id="overlay" class="show">
   <div class="panel">
@@ -88,7 +111,7 @@
       <tr><td><kbd>Space</kbd></td><td>기관총 (드론 격추, 과열 주의)</td></tr>
       <tr><td><kbd>1</kbd><kbd>2</kbd></td><td>철갑탄 · 고폭탄</td></tr>
       <tr><td><kbd>Shift</kbd> · 휠</td><td>포탑 고정하고 둘러보기 · 카메라 거리</td></tr>
-      <tr><td><kbd>Enter</kbd></td><td>정비 시간에 다음 웨이브 바로 시작</td></tr>
+      <tr><td><kbd>B</kbd> · <kbd>Enter</kbd></td><td>정비 시간에 정비소 열기 · 다음 웨이브 바로 시작</td></tr>
     </table>
     <table class="keys touch-only">
       <tr><td>왼쪽 아래 끌기</td><td>이동 (위=전진, 좌우=회전)</td></tr>
@@ -96,6 +119,7 @@
       <tr><td>발사</td><td>주포 (장전 2초)</td></tr>
       <tr><td>기관총 누르기</td><td>드론 격추 (과열 주의)</td></tr>
       <tr><td>탄 교체 · 조준경</td><td>철갑/고폭 · 1인칭 줌</td></tr>
+      <tr><td>정비소</td><td>웨이브 사이에 스크랩으로 강화·수리</td></tr>
     </table>
     <p class="tip">정면 0.7배 · 측면 1.0배 · <b>후면 1.5배</b> 피해. 너무 비스듬히 맞으면 <b>도탄</b>.<br>
       조준 원: <span class="g">초록 관통</span> · <span class="y">노랑 도탄 위험</span> · <span class="r">빨강 사거리 밖</span><br>

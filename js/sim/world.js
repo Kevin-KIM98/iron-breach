@@ -9,6 +9,7 @@ import {
 import { rangeLayout, crossroadsLayout, newId } from './map.js';
 import { updateEnemies, updateDrones } from './ai.js';
 import { initWaves, updateWaves, updatePickups, updateScraps } from './waves.js';
+import { newUpgrades, playerCfg } from './shop.js';
 
 export { turretPivot, gunDir, muzzlePos, tankBoxes, castSegment, castRay, fireShell, applyDamage, makeTank };
 
@@ -16,7 +17,8 @@ export { turretPivot, gunDir, muzzlePos, tankBoxes, castSegment, castRay, fireSh
 export function createWorld({ mode = 'range', seed = 7 } = {}) {
   const L = mode === 'waves' ? crossroadsLayout() : rangeLayout();
   const s = L.playerStart;
-  const player = makeTank('player', 'player', CONFIG.tanks.medium, s.x, s.z, s.yaw);
+  const tankKey = 'medium', upgrades = newUpgrades();
+  const player = makeTank('player', 'player', playerCfg(tankKey, upgrades), s.x, s.z, s.yaw);
   const world = {
     mode, half: L.half, time: 0, hitstop: 0, state: 'playing', rng: makeRng(seed), godMode: false,
     player, targets: [], enemies: [], drones: [], pickups: [],
@@ -25,6 +27,7 @@ export function createWorld({ mode = 'range', seed = 7 } = {}) {
     shells: [], tracers: [], events: [],
     stats: { shots: 0, hits: 0, damage: 0, kills: 0, ricochets: 0, taken: 0 },
     scrap: 0, scraps: [], wave: null,
+    tankKey, upgrades, unlocked: ['medium'],
   };
   if (mode === 'range') {
     const T = (x, dist, yawDeg, extra) =>
@@ -68,7 +71,8 @@ export function predictImpact(world, t, maxTime = 4) {
 }
 
 // ── 한 스텝 ──
-// input: { forward, turn, aimPoint:[x,y,z]|null, fire, mg, ammoSelect:'AP'|'HE'|null, nextWave }
+// input: { forward, turn, aimPoint:[x,y,z]|null, fire, mg, ammoSelect:'AP'|'HE'|null, nextWave, shopOpen }
+// shopOpen: 정비소를 열어 둔 동안은 조작이 안 먹고 정비 시간이 흐르지 않는다
 export function stepWorld(world, input, dt) {
   input = input || {};
   world.time += dt;
@@ -92,7 +96,7 @@ function updatePlayer(world, input, dt) {
     p.speed = 0;
     return;
   }
-  const playing = world.state === 'playing';
+  const playing = world.state === 'playing' && !input.shopOpen;
   moveTank(world, p, playing ? input.forward : 0, playing ? input.turn : 0, dt);
   if (input.aimPoint) aimTurretAt(p, input.aimPoint, dt);
 

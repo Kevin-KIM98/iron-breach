@@ -6,7 +6,7 @@ import { spawnEnemy, spawnDrone } from './ai.js';
 import { newId } from './map.js';
 
 export function initWaves(world) {
-  world.wave = { n: 0, phase: 'break', timer: CONFIG.waves.firstDelay, queue: [], spawnT: 0, takenAtStart: 0, total: 0 };
+  world.wave = { n: 0, phase: 'break', timer: CONFIG.waves.firstDelay, queue: [], spawnT: 0, takenAtStart: 0, total: 0, repairs: 0 };
 }
 
 export function waveCount(n) { return Math.round(CONFIG.waves.baseCount + CONFIG.waves.perWave * n); }
@@ -56,7 +56,7 @@ export function updateWaves(world, dt, input) {
   const w = world.wave;
   if (!w || world.state !== 'playing') return;
   if (w.phase === 'break') {
-    w.timer -= dt;
+    if (!(input && input.shopOpen)) w.timer -= dt;          // 정비소를 열어 둔 동안은 멈춘다
     if (w.timer <= 0 || (input && input.nextWave)) startWave(world);
     return;
   }
@@ -105,6 +105,7 @@ function waveCleared(world) {
   }
   w.phase = 'break';
   w.timer = CONFIG.waves.breakTime;
+  w.repairs = 0;
   spawnPickups(world);
 }
 

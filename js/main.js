@@ -5,6 +5,7 @@ import { createWorld, stepWorld, castRay, predictImpact } from './sim/world.js';
 import { createRenderer } from './render.js';
 import { createInput, IS_TOUCH } from './input.js';
 import { createUI } from './ui.js';
+import { canShop, buy } from './sim/shop.js';
 
 const params = new URLSearchParams(location.search);
 const TEST = params.has('test');
@@ -16,7 +17,7 @@ let world, R, ui, input;
 try {
   world = createWorld({ mode: MODE, seed: (Date.now() % 100000) + 1 });
   R = createRenderer($('game'), world);
-  ui = createUI(world);
+  ui = createUI(world, { onBuy: (key) => buy(world, key) });
 } catch (e) {
   $('err').textContent = '3D 화면을 시작하지 못했습니다: ' + e.message;
   throw e;
@@ -32,7 +33,7 @@ const go = (mode) => { location.hash = mode; location.reload(); };
 
 input = createInput(R.renderer.domElement, (active) => {
   if (active) { started = true; overlay.classList.remove('show'); }
-  else if (!TEST && world.state === 'playing') {
+  else if (!TEST && world.state === 'playing' && !shopOpen) {
     overlay.classList.add('show');
     startBtn.textContent = '계속하기';
   }
@@ -40,7 +41,32 @@ input = createInput(R.renderer.domElement, (active) => {
 startBtn.addEventListener('click', () => input.requestLock());
 otherBtn.addEventListener('click', () => go(MODE === 'waves' ? 'range' : 'waves'));
 R.renderer.domElement.addEventListener('click', () => { if (!input.locked && !TEST && !IS_TOUCH && world.state === 'playing' && started) input.requestLock(); });
-$('nextWave').addEventListener('click', () => input.tapNextWave());
+$('nextWave').addEventListener('click', () => { pendingNext = true; });
+
+// ── 정비소: 열어 둔 동안은 게임이 멈춘다 (조작 없음 · 정비 시간 멈춤) ──
+function openShop() {
+  if (shopOpen || !canShop(world)) return;
+  shopOpen = true;
+  document.body.classList.add('shop');
+  input.clearHeld();
+  ui.setShop(true);
+  if (!IS_TOUCH && !TEST) input.release();        // PC: 마우스를 풀어 카드를 누를 수 있게
+}
+function closeShop(startNext = false) {
+  if (!shopOpen) return;
+  shopOpen = false;
+  document.body.classList.remove('shop');
+  ui.setShop(false);
+  if (startNext) pendingNext = true;
+  if (!IS_TOUCH && !TEST && world.state === 'playing') {
+    input.requestLock();
+    // 마우스 잠금이 안 걸렸으면 "계속하기" 화면을 보여 준다
+    setTimeout(() => { if (!input.locked && !shopOpen && world.state === 'playing') { overlay.classList.add('show'); startBtn.textContent = '계속하기'; } }, 500);
+  }
+}
+$('shopBtn').addEventListener('click', openShop);
+$('shopClose').addEventListener('click', () => closeShop());
+$('shopNext').addEventListener('click', () => closeShop(true));
 $('again').addEventListener('click', () => location.reload());
 $('toOther').textContent = MODE === 'waves' ? '사격장 연습' : '웨이브 서바이벌';
 $('toOther').addEventListener('click', () => go(MODE === 'waves' ? 'range' : 'waves'));
@@ -79,6 +105,7 @@ let pendingAmmo = null, pendingNext = false;
 let acc = 0, last = performance.now();
 let testInput = null;
 let sight = false;
+let shopOpen = false;
 let endTimer = -1;
 
 const castBack = (origin, dir, len) => castRay(world, origin, dir, len, world.player.id);
@@ -87,7 +114,11 @@ function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   const inp = testInput ? { ...blankInput(), ...testInput, locked: true } : input.poll();
-  const active = inp.locked || TEST;
+  if (inp.shop && started) { if (shopOpen) closeShop(); else openShop(); }
+  else if (shopOpen && inp.esc) closeShop();
+  else if (shopOpen && inp.nextWave) { inp.nextWave = false; closeShop(true); }
+  if (shopOpen && !canShop(world)) closeShop();
+  const active = inp.locked || TEST || shopOpen;
 
   if (inp.locked) {
     const sens = inp.right ? CONFIG.camera.sightSens : CONFIG.camera.sens;
@@ -113,7 +144,7 @@ function frame(now) {
   }
 
   if (active || world.state !== 'playing') {
-    const simIn = {
+    const simIn = shopOpen ? { aimPoint, shopOpen: true } : {
       forward: inp.forward, turn: inp.turn, aimPoint,
       fire: inp.left, mg: inp.mg, ammoSelect: pendingAmmo, nextWave: pendingNext,
     };
@@ -148,13 +179,15 @@ function frame(now) {
 }
 
 function blankInput() {
-  return { dx: 0, dy: 0, wheel: 0, left: false, right: false, forward: 0, turn: 0, mg: false, freeLook: false, ammoSelect: null, help: false, nextWave: false };
+  return { dx: 0, dy: 0, wheel: 0, left: false, right: false, forward: 0, turn: 0, mg: false, freeLook: false, ammoSelect: null, help: false, nextWave: false, shop: false, esc: false };
 }
 
 const stats = { frames: 0 };
 window.__IB = {
   world, R, stats,
   setInput(v) { testInput = v; },
+  openShop, closeShop,
+  get shopOpen() { return shopOpen; },
   info() { return { calls: R.renderer.info.render.calls, triangles: R.renderer.info.render.triangles, particles: R.fx.count }; },
 };
 if (TEST) { overlay.classList.remove('show'); started = true; document.body.classList.add('playing'); if (params.has('god')) world.godMode = true; }

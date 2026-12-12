@@ -9,6 +9,7 @@ import {
 import { difficulty, spawnEnemy, spawnDrone } from '../js/sim/ai.js';
 import { composeWave, waveCount, startWave, fieldCount } from '../js/sim/waves.js';
 import { aimTurretAt, damageDrone, dropScrap } from '../js/sim/core.js';
+import { buy, shopItem, upgradeCost, canShop } from '../js/sim/shop.js';
 
 const DT = 1 / CONFIG.sim.hz;
 let pass = 0, fail = 0;
@@ -476,6 +477,122 @@ console.log('\n[M3 스크랩]');
   for (let i = 0; i < CONFIG.scrap.maxOnField + 15; i++) { dropScrap(w3, 50 + i, 50, 10); total += 10; }
   check(`땅의 스크랩은 ${CONFIG.scrap.maxOnField}개를 넘지 않고, 합친 금액은 그대로다`,
     w3.scraps.length === CONFIG.scrap.maxOnField && w3.scraps.reduce((a, s) => a + s.amount, 0) === total, `${w3.scraps.length}개`);
+}
+
+console.log('\n[M3 정비소]');
+{
+  // 웨이브 1을 끝낸 뒤의 정비 시간
+  const atBreak = (scrap = 0) => {
+    const w = createWorld({ mode: 'waves' });
+    w.walls = []; w.rocks = []; w.crates = [];
+    w.wave.n = 0; startWave(w); w.wave.queue = [];
+    run(w, {}, DT);
+    w.scrap = scrap; w.events = [];
+    return w;
+  };
+  const U = CONFIG.upgrades, T = CONFIG.tanks.medium;
+  {
+    const w = atBreak(1000), p = w.player;
+    check('웨이브가 끝나면 정비소를 열 수 있다', canShop(w) && w.wave.phase === 'break');
+    p.hp = 300;
+    const r = buy(w, 'armor');
+    check('장갑 강화: 최대 체력 500 → 550, 현재 체력도 +50, 스크랩 80 차감',
+      r.ok && p.maxHp === 550 && p.hp === 350 && w.scrap === 920 && w.upgrades.armor === 1, `max ${p.maxHp}, hp ${p.hp}, scrap ${w.scrap}`);
+    check('가격이 단계마다 오른다 (장갑 80 → 120, 장전 100 → 150, 엔진 70 → 105)',
+      shopItem(w, 'armor').cost === 120 && upgradeCost('loader', 1) === 150 && upgradeCost('engine', 1) === 105 && upgradeCost('gun', 4) === 300);
+  }
+  {
+    const w = atBreak(99999), p = w.player;
+    for (let i = 0; i < U.armor.max; i++) buy(w, 'armor');
+    const scrap = w.scrap;
+    const r = buy(w, 'armor');
+    check('최대 5단계를 넘겨 살 수 없다 (5단계 = 체력 +50%)', !r.ok && r.why === 'max' && w.upgrades.armor === 5 && p.maxHp === 750 && w.scrap === scrap, `${p.maxHp}`);
+    for (let i = 0; i < 9; i++) buy(w, 'engine');
+    check('엔진은 최대 4단계', w.upgrades.engine === 4);
+  }
+  {
+    const w = atBreak(100), p = w.player;
+    buy(w, 'loader');
+    check('장전 장치: 장전 시간 2.0 → 1.84초', Math.abs(p.cfg.reload - 1.84) < 1e-9 && w.scrap === 0, `${p.cfg.reload}`);
+    w.wave.timer = 999;
+    w.events = [];
+    const times = [];
+    runLog(w, { aimPoint: [0, 1.5, 60], fire: true }, 6, (t) => {
+      for (const e of w.events) if (e.type === 'fire' && e.player) times.push(t);
+      w.events.length = 0;
+    });
+    const gap = times[1] - times[0];
+    check('장전 장치: 실제 발사 간격이 1.84초로 줄어든다', times.length >= 3 && Math.abs(gap - 1.84) < 0.03, `${gap}`);
+  }
+  {
+    // 포 강화: 같은 표적을 측면으로 쏴서 피해 비교
+    const sideHit = (levels) => {
+      const w = atBreak(99999), p = w.player;
+      for (let i = 0; i < levels; i++) buy(w, 'gun');
+      w.wave = null;
+      p.x = 0; p.z = 0; p.yaw = 0; p.turretYaw = 0;
+      const e = spawnEnemy(w, 'heavy', 0, 40, Math.PI / 2);
+      e.cfg = { ...e.cfg, maxSpeed: 0, turnRate: 0 }; e.def = { ...e.def, sight: 0 };
+      run(w, { aimPoint: [0, e.cfg.hull.y, 40] }, 1.5); w.events = [];
+      run(w, { aimPoint: [0, e.cfg.hull.y, 40], fire: true }, DT); run(w, { aimPoint: [0, e.cfg.hull.y, 40] }, 1);
+      const h = w.events.find(ev => ev.type === 'hit' && ev.byPlayer);
+      return h ? h.dmg : -1;
+    };
+    const d0 = sideHit(0), d1 = sideHit(1), d5 = sideHit(5);
+    check('포 강화: 실사격 피해 70 → 77 (1단계) → 105 (5단계)', d0 === 70 && d1 === 77 && d5 === 105, `${d0}, ${d1}, ${d5}`);
+  }
+  {
+    const w = atBreak(70), p = w.player;
+    buy(w, 'engine');
+    check('엔진: 최고 속도 12 → 12.84, 포탑 회전 60 → 66°/초',
+      Math.abs(p.cfg.maxSpeed - T.maxSpeed * 1.07) < 1e-9 && Math.abs(p.cfg.turretRate - T.turretRate * 1.1) < 1e-9, `${p.cfg.maxSpeed}, ${p.cfg.turretRate}`);
+    w.wave.timer = 999; p.x = 0; p.z = -60; p.yaw = 0;
+    run(w, { forward: 1 }, 5);
+    check('엔진: 실제로 더 빨리 달린다', Math.abs(p.speed - 12.84) < 0.01, `${p.speed}`);
+    const y0 = p.turretYaw;
+    run(w, { aimPoint: [p.x - 100, 1.5, p.z] }, 0.5);
+    const rate = Math.abs(p.turretYaw - y0) / DEG / 0.5;
+    check('엔진: 포탑이 실제로 더 빨리 돈다', Math.abs(rate - 66) < 1, `${rate}`);
+  }
+  {
+    const w = atBreak(79), p = w.player;
+    w.events = [];
+    const r = buy(w, 'armor');
+    check('스크랩이 모자라면 살 수 없다 (스크랩·능력치 그대로)',
+      !r.ok && r.why === 'scrap' && w.scrap === 79 && p.maxHp === 500 && w.events.some(e => e.type === 'shopDenied'));
+  }
+  {
+    const w = atBreak(500), p = w.player;
+    check('수리: 체력이 가득이면 살 수 없다', !buy(w, 'repair').ok && w.scrap === 500);
+    p.hp = 120;
+    const r1 = buy(w, 'repair');
+    check('수리: 60 스크랩으로 체력을 전부 회복한다', r1.ok && p.hp === p.maxHp && w.scrap === 440);
+    p.hp = 100;
+    const r2 = buy(w, 'repair');
+    check('수리: 웨이브당 1회만', !r2.ok && r2.why === 'used' && p.hp === 100 && w.scrap === 440);
+    // 다음 웨이브를 끝내면 다시 살 수 있다
+    startWave(w); w.wave.queue = []; run(w, {}, DT);
+    p.hp = 100;
+    check('수리: 다음 정비 시간에는 다시 살 수 있다', buy(w, 'repair').ok && p.hp === p.maxHp);
+    const he = p.heAmmo, before = w.scrap;
+    buy(w, 'he'); buy(w, 'he');
+    check('고폭탄 묶음: 50 스크랩에 +5발, 여러 번 살 수 있다', p.heAmmo === he + 10 && w.scrap === before - 100, `${p.heAmmo}, ${w.scrap}`);
+  }
+  {
+    const w = atBreak(1000);
+    startWave(w);
+    const r = buy(w, 'armor');
+    check('전투 중(웨이브 진행 중)에는 살 수 없다', !canShop(w) && !r.ok && r.why === 'closed' && w.scrap === 1000 && w.player.maxHp === 500);
+  }
+  {
+    const w = atBreak(0), p = w.player;
+    const t0 = w.wave.timer, x0 = p.x, z0 = p.z;
+    run(w, { shopOpen: true, forward: 1, fire: true }, 5);
+    check('정비소를 열어 둔 동안은 정비 시간이 멈추고 탱크도 움직이지 않는다',
+      w.wave.timer === t0 && w.wave.phase === 'break' && Math.hypot(p.x - x0, p.z - z0) < 0.01 && w.stats.shots === 0, `${w.wave.timer}`);
+    run(w, {}, 1);
+    check('정비소를 닫으면 남은 정비 시간이 다시 흐른다', Math.abs(w.wave.timer - (t0 - 1)) < 0.02);
+  }
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);

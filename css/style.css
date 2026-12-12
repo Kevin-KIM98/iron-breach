@@ -92,8 +92,12 @@ button.sec { margin-top: 8px; padding: 10px; font-size: 14px; color: #f3ead7; ba
 /* ── M2 ── */
 #topbar #scrap { margin-left: 10px; color: #ffcf6a; }
 #topbar #scrap:empty { display: none; }
-#nextWave { position: absolute; top: 52px; left: 50%; transform: translateX(-50%); display: none; pointer-events: auto; padding: 8px 14px; border: 1px solid rgba(255,207,106,.6); border-radius: 18px; background: rgba(36,31,24,.85); color: #ffcf6a; font: 600 13px system-ui, sans-serif; cursor: pointer; }
-#nextWave.show { display: block; }
+#breakBtns { position: fixed; z-index: 3; top: 52px; left: 50%; transform: translateX(-50%); display: none; gap: 10px; pointer-events: auto; }
+#breakBtns.show { display: flex; }
+#breakBtns button { padding: 8px 16px; border-radius: 20px; font: 700 13px system-ui, sans-serif; cursor: pointer; white-space: nowrap; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+#nextWave { border: 1px solid rgba(255,207,106,.6); background: rgba(36,31,24,.85); color: #ffcf6a; }
+#shopBtn { border: 1px solid #ffcf6a; background: #ffcf6a; color: #241f18; box-shadow: 0 0 14px rgba(255,207,106,.45); }
+#shopBtn kbd { border-color: rgba(36,31,24,.5); background: rgba(36,31,24,.12); }
 #waveBanner { position: absolute; left: 50%; top: 22%; transform: translateX(-50%); font-size: 40px; font-weight: 900; letter-spacing: .08em; color: #ffcf6a; text-shadow: 0 3px 6px #000; opacity: 0; transition: opacity .35s; white-space: nowrap; text-align: center; }
 #waveBanner small { display: block; font-size: 16px; color: #f3ead7; letter-spacing: 0; font-weight: 600; }
 #waveBanner.show { opacity: 1; }
@@ -140,8 +144,10 @@ body.touch #tankIcon { width: 40px; height: 40px; }
 body.touch .bar { width: 150px; }
 body.touch #topbar { top: 8px; font-size: 12px; padding: 4px 10px; }
 body.touch #topbar > b { display: none; }
-body.touch #nextWave { top: 104px; }
-body.touch #waveBanner { font-size: 28px; }
+body.touch #breakBtns { top: 104px; }
+body.touch #breakBtns button { min-height: 48px; padding: 0 20px; font-size: 15px; border-radius: 24px; }
+body.touch #breakBtns kbd { display: none; }
+body.touch #waveBanner { font-size: 28px; top: 160px; }
 body.touch .panel { padding: 18px 22px; max-height: 94vh; overflow: auto; }
 body.touch .panel h1 { font-size: 26px; }
 body.touch .keys { font-size: 13px; }
@@ -160,3 +166,42 @@ body.touch #gunReticle { width: 44px; height: 44px; margin: -22px 0 0 -22px; }
 
 /* ── M3 ── */
 .f-scrap { color: #ffcf6a; font-size: 18px !important; }
+
+/* 정비소 — 폰에서 손가락으로 누르기 쉽게 큰 카드 */
+#shop { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(18,15,11,.62); z-index: 5; }
+#shop.show { display: flex; }
+body.shop #touch { display: none !important; }
+.shopPanel { width: min(780px, 96vw); max-height: 96vh; max-height: 96dvh; display: flex; flex-direction: column; overflow: hidden; border-radius: 14px; background: rgba(36,31,24,.97); border: 1px solid rgba(255,207,106,.3); box-shadow: 0 20px 60px rgba(0,0,0,.55); }
+.shopHead { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid rgba(243,234,215,.1); }
+.shopHead h2 { font-size: 18px; letter-spacing: .12em; color: #ffcf6a; white-space: nowrap; }
+#shopMsg { flex: 1; min-width: 0; text-align: center; font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity .2s; }
+#shopMsg.show { opacity: 1; }
+#shopMsg.bad { color: #ff8a7a; } #shopMsg.good { color: #8dff9a; }
+#shopTimer { font-size: 12px; opacity: .65; white-space: nowrap; }
+#shopScrap { font-size: 18px; color: #ffcf6a; white-space: nowrap; }
+.shopBody { padding: 10px 12px; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
+.shopGrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.card { display: flex; flex-direction: column; gap: 2px; min-height: 78px; padding: 8px 12px; text-align: left; border-radius: 10px; border: 1px solid rgba(255,207,106,.5); background: rgba(255,207,106,.1); color: #f3ead7; font: inherit; cursor: pointer; pointer-events: auto; touch-action: manipulation; -webkit-tap-highlight-color: transparent; transition: transform .08s, background .15s; }
+.card .t { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; font-weight: 800; font-size: 15px; }
+.card .pips { font-size: 11px; letter-spacing: 2px; color: #ffcf6a; white-space: nowrap; }
+.card .fx { font-size: 12.5px; line-height: 1.35; opacity: .85; white-space: pre-line; }
+.card .price { margin-top: auto; padding-top: 2px; font-weight: 800; font-size: 14px; color: #ffcf6a; }
+.card:not(.off):hover { background: rgba(255,207,106,.18); }
+.card:not(.off):active { transform: scale(.97); background: rgba(255,207,106,.28); }
+.card.off { border-color: rgba(243,234,215,.18); background: rgba(255,255,255,.04); }
+.card.off .t, .card.off .fx { opacity: .5; }
+.card.off .price { color: #ff8a7a; }
+.card.done .price { color: #8dff9a; }
+.card.flash { animation: cardFlash .4s; }
+@keyframes cardFlash { 0% { background: rgba(141,255,154,.5); } 100% { background: rgba(255,207,106,.1); } }
+.shopFoot { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid rgba(243,234,215,.1); }
+.shopFoot button { margin: 0 !important; min-height: 48px; padding: 0 12px !important; touch-action: manipulation; }
+#shopClose { flex: 1; font-size: 15px; }
+#shopNext { flex: 1.4; }
+@media (max-width: 560px) { .shopGrid { grid-template-columns: repeat(2, 1fr); } }
+@media (max-height: 520px) {
+  .shopHead { padding: 7px 14px; }
+  .shopBody { padding: 8px 10px; }
+  .shopFoot { padding: 8px 10px; }
+  .shopFoot button { min-height: 46px; margin-top: 0 !important; }
+}

@@ -103,6 +103,14 @@ export function createInput(canvas, onActiveChange) {
     onActiveChange && onActiveChange(on);
   }
 
+  // 누르고 있던 입력을 모두 놓는다 (정비소를 열 때 — 발사 버튼이 눌린 채 남지 않게)
+  function clearHeld() {
+    keys.clear(); mouseL = mouseR = false;
+    T.fire = T.mg = false; T.stickId = T.aimId = null; T.vx = T.vy = 0;
+    for (const b of document.querySelectorAll('#tFire.on, #tMg.on')) b.classList.remove('on');
+    const knob = document.getElementById('stickKnob'); if (knob) knob.style.transform = '';
+  }
+
   function requestLock() {
     if (IS_TOUCH) {
       setActive(true);
@@ -137,6 +145,8 @@ export function createInput(canvas, onActiveChange) {
       ammoSelect: pressed.has('Digit1') ? 'AP' : pressed.has('Digit2') ? 'HE' : T.ammoTap ? 'toggle' : null,
       help: pressed.has('KeyH'),
       nextWave: pressed.has('Enter') || pressed.has('NumpadEnter') || nextWaveTap,
+      shop: pressed.has('KeyB'),
+      esc: pressed.has('Escape'),
       touch: IS_TOUCH,
     };
     dx = dy = wheel = 0;
@@ -146,7 +156,7 @@ export function createInput(canvas, onActiveChange) {
   }
 
   return {
-    poll, requestLock, release,
+    poll, requestLock, release, clearHeld,
     tapNextWave() { nextWaveTap = true; },
     get locked() { return locked; },
   };

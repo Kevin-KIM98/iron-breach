@@ -1,10 +1,11 @@
 // 화면 위 표시 (HTML) — 시뮬레이션 상태를 읽어 갱신만 한다
 import * as THREE from '../vendor/three/three.module.js';
 import { CONFIG } from './config.js';
+import { shopItems, playerCfg, canShop } from './sim/shop.js';
 
 const $ = (id) => document.getElementById(id);
 
-export function createUI(world) {
+export function createUI(world, handlers = {}) {
   const el = {
     reticle: $('gunReticle'), ring: document.querySelector('#gunReticle .ring'), range: $('range'), scope: $('scope'),
     hpFill: $('hpFill'), hpText: $('hpText'), speed: $('speed'),
@@ -12,7 +13,8 @@ export function createUI(world) {
     ammoAP: $('ammoAP'), ammoHE: $('ammoHE'), heCount: $('heCount'), heat: $('heatFill'),
     shots: $('sShots'), hits: $('sHits'), acc: $('sAcc'), ric: $('sRic'), kills: $('sKills'), dmg: $('sDmg'),
     floaters: $('floaters'), bars: $('bars'), toast: $('toast'), radar: $('radar'),
-    mode: $('modeText'), scrap: $('scrap'), next: $('nextWave'), banner: $('waveBanner'),
+    mode: $('modeText'), scrap: $('scrap'), breakBtns: $('breakBtns'), banner: $('waveBanner'),
+    shop: $('shop'), shopItems: $('shopItems'), shopScrap: $('shopScrap'), shopTimer: $('shopTimer'), shopMsg: $('shopMsg'),
     hitDirs: $('hitDirs'), dmgFlash: $('dmgFlash'),
     tAmmo: $('tAmmo'), tFireRing: document.querySelector('#tFire circle'), tMgFill: document.querySelector('#tMg i'),
   };
@@ -57,6 +59,59 @@ export function createUI(world) {
     el.banner.classList.add('show'); bannerT = 2.2;
   }
 
+  // ── 정비소 ──
+  let shopOpen = false, shopMsgT = 0, shopRefreshT = 0;
+  const cards = new Map();
+  const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+  for (const it of shopItems(world)) {
+    const b = document.createElement('button');
+    b.className = 'card';
+    b.innerHTML = '<div class="t"><span></span><span class="pips"></span></div><div class="fx"></div><div class="price"></div>';
+    b.addEventListener('click', () => handlers.onBuy && handlers.onBuy(it.key));
+    el.shopItems.appendChild(b);
+    cards.set(it.key, { b, name: b.querySelector('.t span'), pips: b.querySelector('.pips'), fx: b.querySelector('.fx'), price: b.querySelector('.price') });
+  }
+  const WHY = { closed: '전투 중에는 살 수 없습니다', max: '이미 최대 단계입니다', used: '수리는 웨이브당 1회입니다', full: '체력이 이미 가득합니다' };
+  const f1 = (v) => (Math.round(v * 10) / 10).toString();
+  function effectText(it) {
+    const p = world.player, cur = p.cfg;
+    if (it.key === 'repair') return it.why === 'used' ? '이번 정비에 이미 수리함' : `체력 ${p.hp} → ${p.maxHp} (전부 회복)`;
+    if (it.key === 'he') return `고폭탄 ${p.heAmmo}발 → ${p.heAmmo + CONFIG.shop.he.amount}발`;
+    const maxed = it.level >= it.max;
+    const nx = maxed ? cur : playerCfg(world.tankKey, { ...world.upgrades, [it.key]: it.level + 1 });
+    const arrow = (a, b, unit = '') => (maxed ? `${a}${unit}` : `${a} → ${b}${unit}`);
+    switch (it.key) {
+      case 'armor': return `최대 체력 ${arrow(cur.hp, nx.hp)}`;
+      case 'loader': return `장전 ${arrow(cur.reload.toFixed(2), nx.reload.toFixed(2), '초')}`;
+      case 'gun': return `포 피해 ${arrow(Math.round(cur.damage), Math.round(nx.damage))}`;
+      case 'engine': return `속도 ${arrow(f1(cur.maxSpeed), f1(nx.maxSpeed), ' m/s')}\n포탑 회전 ${arrow(Math.round(cur.turretRate), Math.round(nx.turretRate), '°/초')}`;
+    }
+    return '';
+  }
+  function refreshShop() {
+    for (const it of shopItems(world)) {
+      const c = cards.get(it.key);
+      setText(c.name, it.name);
+      setText(c.pips, it.max ? '●'.repeat(it.level) + '○'.repeat(it.max - it.level) : '');
+      setText(c.fx, effectText(it));
+      const done = it.why === 'max' || it.why === 'used' || it.why === 'full';
+      setText(c.price, it.why === 'max' ? '최대 단계' : it.why === 'used' ? '다음 정비 시간에' : it.why === 'full' ? '수리 필요 없음' : `${it.cost} 스크랩`);
+      c.b.classList.toggle('off', !it.ok);
+      c.b.classList.toggle('done', done);
+    }
+    setText(el.shopScrap, `스크랩 ${world.scrap}`);
+    const w = world.wave;
+    setText(el.shopTimer, w ? `남은 정비 시간 ${Math.ceil(w.timer)}초 (여기서는 멈춤)` : '');
+  }
+  function shopMsg(text, cls) {
+    el.shopMsg.textContent = text; el.shopMsg.className = `show ${cls}`; shopMsgT = 1.8;
+  }
+  function setShop(open) {
+    shopOpen = open;
+    el.shop.classList.toggle('show', open);
+    if (open) { el.shopMsg.className = ''; refreshShop(); }
+  }
+
   const FACE = { front: '정면', side: '측면', rear: '후면', top: '상부' };
   function onEvent(ev) {
     const p = world.player;
@@ -73,9 +128,21 @@ export function createUI(world) {
       case 'atWarn': toast('⚠ 대전차포 조준! 움직이세요'); break;
       case 'droneArm': toast('⚠ 드론 폭발 직전!'); break;
       case 'pickup': floater(ev.pos, ev.kind === 'repair' ? `+${ev.amount} 수리` : `+${ev.amount} 고폭탄`, 'f-heal'); break;
+      case 'bought': {
+        const c = cards.get(ev.key);
+        if (c) { c.b.classList.remove('flash'); void c.b.offsetWidth; c.b.classList.add('flash'); }
+        shopMsg(`${(CONFIG.upgrades[ev.key] || CONFIG.shop[ev.key]).name} 구매 (-${ev.cost} 스크랩)`, 'good');
+        refreshShop();
+        break;
+      }
+      case 'shopDenied': {
+        const need = shopItems(world).find((i) => i.key === ev.key);
+        shopMsg(ev.why === 'scrap' ? `스크랩이 ${need.cost - world.scrap} 모자랍니다` : WHY[ev.why] || '살 수 없습니다', 'bad');
+        break;
+      }
       case 'scrapGet': floater(ev.pos, `+${ev.amount} 스크랩`, 'f-scrap'); break;
       case 'waveStart': banner(`웨이브 ${ev.n}`, `적 ${ev.count}대`); break;
-      case 'waveClear': banner('웨이브 클리어!', ev.noDamage ? `무피격 보너스 +${CONFIG.waves.noWreckBonus} 스크랩` : `정비 시간 ${CONFIG.waves.breakTime}초 · 스크랩과 보급 상자를 주우세요`); break;
+      case 'waveClear': banner('웨이브 클리어!', ev.noDamage ? `무피격 보너스 +${CONFIG.waves.noWreckBonus} 스크랩` : '스크랩을 줍고 정비소에서 강화하세요'); break;
       case 'playerHit': {
         flashA = Math.min(1, flashA + ev.dmg / 80);
         if (ev.from) {
@@ -135,7 +202,7 @@ export function createUI(world) {
       if (w.phase === 'break') el.mode.textContent = w.n === 0 ? `첫 웨이브까지 ${Math.ceil(w.timer)}초` : `정비 시간 ${Math.ceil(w.timer)}초 · 다음 웨이브 ${w.n + 1}`;
       else el.mode.textContent = `웨이브 ${w.n} / ${CONFIG.waves.max} · 남은 적 ${left}`;
       el.scrap.textContent = `스크랩 ${world.scrap}`;
-      el.next.classList.toggle('show', w.phase === 'break' && world.state === 'playing');
+      el.breakBtns.classList.toggle('show', canShop(world) && !shopOpen);
     } else {
       el.mode.textContent = 'M1 사격장';
     }
@@ -183,6 +250,11 @@ export function createUI(world) {
     flashA = Math.max(0, flashA - dt * 1.5);
     el.dmgFlash.style.opacity = flashA;
 
+    if (shopOpen) {
+      shopRefreshT -= dt;
+      if (shopRefreshT <= 0) { shopRefreshT = 0.25; refreshShop(); }
+      if (shopMsgT > 0) { shopMsgT -= dt; if (shopMsgT <= 0) el.shopMsg.classList.remove('show'); }
+    }
     if (toastT > 0) { toastT -= dt; if (toastT <= 0) el.toast.classList.remove('show'); }
     if (bannerT > 0) { bannerT -= dt; if (bannerT <= 0) el.banner.classList.remove('show'); }
     drawRadar(camYaw);
@@ -236,5 +308,5 @@ export function createUI(world) {
     c.restore();
   }
 
-  return { onEvent, update, toast };
+  return { onEvent, update, toast, setShop };
 }

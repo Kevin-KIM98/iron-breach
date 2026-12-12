@@ -13,7 +13,7 @@ export const CONFIG = {
   // 내 탱크 3종 (M1 사격장에서는 중형전차만 사용)
   tanks: {
     medium: {
-      name: '스틸혼', hp: 500, damage: 70, reload: 2.0,
+      cls: '중형전차', name: '스틸혼', hp: 500, damage: 70, reload: 2.0,
       maxSpeed: 12, reverseSpeed: 6, accel: 8, brake: 16,
       turnRate: 50, turretRate: 60, gunPitchRate: 22,
       gunMinPitch: -8, gunMaxPitch: 20,
@@ -23,7 +23,7 @@ export const CONFIG = {
       gunLength: 4.2,
     },
     light: {
-      name: '바이퍼', hp: 320, damage: 45, reload: 1.2,
+      cls: '경전차', name: '바이퍼', hp: 320, damage: 45, reload: 1.2,
       maxSpeed: 17, reverseSpeed: 8, accel: 11, brake: 20,
       turnRate: 70, turretRate: 90, gunPitchRate: 28,
       gunMinPitch: -8, gunMaxPitch: 20, radius: 2.5,
@@ -32,7 +32,7 @@ export const CONFIG = {
       gunLength: 3.6,
     },
     heavy: {
-      name: '모놀리스', hp: 850, damage: 115, reload: 3.2,
+      cls: '중전차', name: '모놀리스', hp: 850, damage: 115, reload: 3.2,
       maxSpeed: 8, reverseSpeed: 4, accel: 5, brake: 12,
       turnRate: 35, turretRate: 35, gunPitchRate: 16,
       gunMinPitch: -6, gunMaxPitch: 18, radius: 3.2,
@@ -130,6 +130,19 @@ export const CONFIG = {
   },
 
   pickups: { repair: 0.3, ammo: 3, radius: 3.2, perBreak: { repair: 2, ammo: 1 } },
+
+  // ── M3: 정비소 (웨이브 사이 정비 시간에만 열린다) ──
+  // 가격 = cost + costStep × 현재 단계. 효과는 단계마다 기본 능력치에 더해진다 (5단계 = +50%)
+  upgrades: {
+    armor: { name: '장갑 강화', cost: 80, costStep: 40, max: 5, hp: 0.10 },            // 최대 체력 +10%
+    loader: { name: '장전 장치', cost: 100, costStep: 50, max: 5, reload: 0.08 },      // 장전 시간 -8%
+    gun: { name: '포 강화', cost: 100, costStep: 50, max: 5, damage: 0.10 },           // 피해 +10%
+    engine: { name: '엔진', cost: 70, costStep: 35, max: 4, speed: 0.07, turret: 0.10 }, // 속도 +7%, 포탑 회전 +10%
+  },
+  shop: {
+    repair: { name: '수리', cost: 60, perWave: 1 },       // 체력 전부 회복, 웨이브당 1회
+    he: { name: '고폭탄 묶음', cost: 50, amount: 5 },     // 고폭탄 +5발, 제한 없음
+  },
 
   // ── M3: 스크랩 (적을 격파하면 땅에 떨어지고, 가까이 가면 빨려와 흡수된다) ──
   scrap: {
