@@ -12,6 +12,7 @@ import { aimTurretAt, damageDrone, dropScrap, tankBoxes, engineBox, spawnShell, 
 import { buy, shopItem, upgradeCost, canShop, swapTank, tankList } from '../js/sim/shop.js';
 import { cuesFor, distGain, CUES } from '../js/sfxmap.js';
 import { RECIPES } from '../js/audio.js';
+import { readFileSync, existsSync } from 'node:fs';
 
 const DT = 1 / CONFIG.sim.hz;
 let pass = 0, fail = 0;
@@ -1007,6 +1008,33 @@ console.log('\n[M4 사운드 — 사건 → 효과음 대응]');
     });
     check('실제 전투 90초: 모든 사건이 아는 효과음·정상 크기로 바뀐다', bad.length === 0 && used.has('fire') && used.has('alarm') && used.has('mg') && used.size >= 8, `${[...used].join(',')} ${bad.slice(0, 3).join(' | ')}`);
   }
+}
+
+console.log('\n[M4 텍스처 파일]');
+{
+  // JPEG 머리말에서 가로·세로를 읽는다
+  const jpegSize = (buf) => {
+    for (let i = 2; i < buf.length - 9;) {
+      if (buf[i] !== 0xff) return null;
+      const m = buf[i + 1], len = buf.readUInt16BE(i + 2);
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return [buf.readUInt16BE(i + 7), buf.readUInt16BE(i + 5)];
+      i += 2 + len;
+    }
+    return null;
+  };
+  const root = new URL('../', import.meta.url);
+  const pow2 = (n) => n > 0 && (n & (n - 1)) === 0;
+  let total = 0;
+  for (const key of ['ground', 'road', 'wall']) {
+    const L = CONFIG.look[key], file = new URL(L.url, root);
+    const ok = existsSync(file);
+    const buf = ok ? readFileSync(file) : null;
+    const sz = buf ? jpegSize(buf) : null;
+    if (buf) total += buf.length;
+    check(`${key}: ${L.url} 이 있고, 정사각형 2의 거듭제곱 크기(최대 1024), 타일 길이가 정해져 있다`,
+      ok && sz && sz[0] === sz[1] && pow2(sz[0]) && sz[0] <= 1024 && L.tile > 0 && typeof L.color === 'number', `${sz}`);
+  }
+  check('텍스처 전체 용량 600KB 이하 (폰에서 빨리 받게)', total > 0 && total <= 600 * 1024, `${Math.round(total / 1024)}KB`);
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);

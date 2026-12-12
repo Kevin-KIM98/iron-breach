@@ -87,6 +87,14 @@ export const CONFIG = {
     vibrate: { fire: 25, hit: 45 },  // 폰 진동 길이(ms) — 안드로이드만 지원
   },
 
+  // ── M4: 표면 텍스처 (Higgsfield 로 만든 이음새 없는 타일). tile = 타일 한 장이 덮는 길이(m)
+  look: {
+    ground: { url: 'textures/sand.jpg', tile: 12, color: 0xd8ac76 },
+    road: { url: 'textures/road.jpg', tile: 10, color: 0x796d61 },
+    wall: { url: 'textures/wall.jpg', tile: 5, color: 0xba9d7b },
+    skyline: { count: 46, near: 150, far: 215 },    // 맵 밖 멀리 보이는 폐허 실루엣 (웨이브 맵)
+  },
+
   camera: {
     fov: 65, sightFov: 18,
     dist: 13, minDist: 7, maxDist: 20, height: 2.6,
