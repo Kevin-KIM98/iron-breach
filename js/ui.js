@@ -15,6 +15,7 @@ export function createUI(world, handlers = {}) {
     floaters: $('floaters'), bars: $('bars'), toast: $('toast'), radar: $('radar'),
     mode: $('modeText'), scrap: $('scrap'), breakBtns: $('breakBtns'), banner: $('waveBanner'),
     shop: $('shop'), shopItems: $('shopItems'), shopScrap: $('shopScrap'), shopTimer: $('shopTimer'), shopMsg: $('shopMsg'),
+    bossBar: $('bossBar'), bossFill: $('bossFill'),
     shopTanks: $('shopTanks'), startTanks: $('startTanks'), tankName: $('tankName'),
     hitDirs: $('hitDirs'), dmgFlash: $('dmgFlash'),
     tAmmo: $('tAmmo'), tFireRing: document.querySelector('#tFire circle'), tMgFill: document.querySelector('#tMg i'),
@@ -149,11 +150,15 @@ export function createUI(world, handlers = {}) {
   function onEvent(ev) {
     const p = world.player;
     switch (ev.type) {
-      case 'hit': if (ev.byPlayer) floater(ev.pos, ev.part === 'drone' ? `-${ev.dmg}` : `-${ev.dmg} ${FACE[ev.face]}`, ev.face === 'rear' ? 'f-crit' : 'f-dmg'); break;
+      case 'hit':
+        if (!ev.byPlayer) break;
+        if (ev.engine) floater(ev.pos, `엔진! -${ev.dmg}`, 'f-engine');
+        else floater(ev.pos, ev.part === 'drone' ? `-${ev.dmg}` : `-${ev.dmg} ${FACE[ev.face]}`, ev.face === 'rear' ? 'f-crit' : 'f-dmg');
+        break;
       case 'ricochet': if (ev.byPlayer) floater(ev.pos, '도탄!', 'f-ric'); else floater([p.x, 2.5, p.z], '도탄!', 'f-ric f-small'); break;
       case 'splash': if (ev.id !== p.id) floater(ev.pos, `-${ev.dmg}`, 'f-dmg f-small'); break;
       case 'mgHit': if (ev.id !== p.id && Math.random() < 0.35) floater(ev.pos, `-${ev.dmg}`, 'f-small'); break;
-      case 'destroyed': if (ev.id !== p.id) floater([ev.pos[0], ev.pos[1] + 1.5, ev.pos[2]], '격파!', 'f-kill'); break;
+      case 'destroyed': if (ev.id !== p.id) floater([ev.pos[0], ev.pos[1] + 1.5, ev.pos[2]], ev.enemyType === 'boss' ? '요새전차 격파!' : '격파!', 'f-kill'); break;
       case 'droneDown': floater(ev.pos, '격추!', 'f-kill f-small'); break;
       case 'ammoDenied': toast('고폭탄이 없습니다'); break;
       case 'ammo': if (ev.empty) toast('고폭탄 소진 — 철갑탄으로 전환'); break;
@@ -188,7 +193,7 @@ export function createUI(world, handlers = {}) {
         break;
       }
       case 'scrapGet': floater(ev.pos, `+${ev.amount} 스크랩`, 'f-scrap'); break;
-      case 'waveStart': banner(`웨이브 ${ev.n}`, `적 ${ev.count}대`); break;
+      case 'waveStart': banner(ev.boss ? `웨이브 ${ev.n} · 보스` : `웨이브 ${ev.n}`, ev.boss ? `요새전차 + 호위 ${ev.count - 1}대 — 뒤쪽 엔진을 노리세요` : `적 ${ev.count}대`); break;
       case 'waveClear': banner('웨이브 클리어!', ev.noDamage ? `무피격 보너스 +${CONFIG.waves.noWreckBonus} 스크랩` : '스크랩을 줍고 정비소에서 강화하세요'); break;
       case 'playerHit': {
         flashA = Math.min(1, flashA + ev.dmg / 80);
@@ -255,6 +260,11 @@ export function createUI(world, handlers = {}) {
     } else {
       el.mode.textContent = 'M1 사격장';
     }
+    // 보스 체력 막대
+    const boss = world.enemies.find((e) => e.alive && e.enemyType === 'boss');
+    el.bossBar.classList.toggle('show', !!boss && !sight);
+    document.body.classList.toggle('boss', !!boss);
+    if (boss) el.bossFill.style.width = `${boss.hp / boss.maxHp * 100}%`;
 
     // 떠오르는 글자
     for (let i = floaters.length - 1; i >= 0; i--) {
@@ -344,6 +354,11 @@ export function createUI(world, handlers = {}) {
       if (!t.alive) { c.fillStyle = 'rgba(120,110,100,.6)'; c.beginPath(); c.arc(x, y, 4, 0, Math.PI * 2); c.fill(); continue; }
       if (t.enemyType === 'atgun') { c.fillStyle = t.ai && t.ai.warn > 0 ? '#ffffff' : '#ff9a3c'; c.fillRect(x - 6, y - 6, 12, 12); continue; }
       c.fillStyle = '#ff5a4a';
+      if (t.enemyType === 'boss') {
+        c.beginPath(); c.arc(x, y, 12, 0, Math.PI * 2); c.fill();
+        c.strokeStyle = '#ffd0c0'; c.lineWidth = 3; c.beginPath(); c.arc(x, y, 16, 0, Math.PI * 2); c.stroke();
+        continue;
+      }
       c.beginPath(); c.arc(x, y, t.enemyType === 'heavy' ? 8 : 6, 0, Math.PI * 2); c.fill();
     }
     c.fillStyle = '#ff5a4a';

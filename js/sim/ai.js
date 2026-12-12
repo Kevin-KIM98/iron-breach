@@ -1,8 +1,8 @@
 // 적 AI: 정찰 경전차 · 주력 전차 · 중전차 · 대전차포 · 자폭 드론
 import { CONFIG } from '../config.js';
-import { DEG, clamp, wrapAngle, approach } from './math.js';
+import { DEG, clamp, wrapAngle, approach, solvePitch, dirFromYawPitch } from './math.js';
 import {
-  makeTank, enemyCfg, moveTank, aimTurretAt, fireShell, castSegment, turretPivot, emit, explode,
+  makeTank, enemyCfg, moveTank, aimTurretAt, fireShell, castSegment, turretPivot, emit, explode, spawnShell, subPos,
 } from './core.js';
 import { newId } from './map.js';
 
@@ -28,6 +28,11 @@ export function spawnEnemy(world, type, x, z, yaw) {
     stuckT: 0, stuckRef: [x, z], reverseT: 0, reverseTurn: 1,
     avoidT: 0, avoidOff: 0, relocate: null, warn: 0, aligned: false, token: false,
   };
+  if (type === 'boss') {
+    // 보조 포탑 2개: rel = 차체 정면 기준 각도
+    const S = CONFIG.boss.sub;
+    t.subs = S.mounts.map(([ox, oz], i) => ({ ox, oz, rel: 0, pitch: 0, reload: S.firstShot[i], recoil: 0 }));
+  }
   world.enemies.push(t);
   emit(world, { type: 'spawn', id: t.id, enemyType: type, pos: [x, 1, z] });
   return t;
@@ -71,12 +76,45 @@ function fireAt(world, e, diff) {
   }
 }
 
+// 발사 권한(동시 사격 제한)과 상관없이 쏘는 적: 대전차포 · 보스
+const freeFire = (e) => e.enemyType === 'atgun' || e.enemyType === 'boss';
+
+// 보스 보조 포탑: 각자 조준해서 쏜다. 차체 정면 기준 ±arc 밖(뒤쪽)은 돌릴 수 없다
+function updateSubs(world, e, dt, diff, dist) {
+  const S = e.cfg.sub, ai = e.ai, p = world.player;
+  const arc = S.arc * DEG, tol = CONFIG.ai.aimTolerance * DEG;
+  e.subs.forEach((s, i) => {
+    s.reload = Math.max(0, s.reload - dt);
+    s.recoil = Math.max(0, s.recoil - dt * 2.5);
+    const [mx, mz] = subPos(e, s);
+    let want = 0, canAim = false;
+    if (ai.los || ai.alert > 0) {
+      const tp = aimPoint(e, p, diff.lead, ai.los ? null : ai.lastSeen);
+      const d = wrapAngle(Math.atan2(tp[0] - mx, tp[2] - mz) - e.yaw);
+      canAim = Math.abs(d) <= arc;
+      want = clamp(d, -arc, arc);
+      const sol = solvePitch(CONFIG.ammo.AP.speed, CONFIG.world.gravity, Math.hypot(tp[0] - mx, tp[2] - mz), tp[1] - S.y);
+      s.pitch = clamp(sol ?? 0, e.cfg.gunMinPitch * DEG, e.cfg.gunMaxPitch * DEG);
+    }
+    s.rel = approach(s.rel, want, S.turretRate * DEG * dt);
+    const aligned = canAim && Math.abs(s.rel - want) < tol;
+    if (world.state === 'playing' && ai.los && ai.react <= 0 && s.reload <= 0 && aligned && dist <= S.range) {
+      const err = diff.aimErr * DEG;
+      const dir = dirFromYawPitch(e.yaw + s.rel + (world.rng() * 2 - 1) * err, s.pitch + (world.rng() * 2 - 1) * err * 0.3);
+      const pos = [mx + dir[0] * S.gunLength, S.y + dir[1] * S.gunLength, mz + dir[2] * S.gunLength];
+      spawnShell(world, pos, dir, 'AP', e, S.damage);
+      s.reload = S.reload; s.recoil = 1;
+      emit(world, { type: 'fire', pos, dir, ammo: 'AP', id: e.id, player: false, damage: S.damage, sub: i });
+    }
+  });
+}
+
 export function updateEnemies(world, dt) {
   const p = world.player;
   const diff = difficulty(world.wave ? Math.max(1, world.wave.n) : 1);
   const g = CONFIG.world.gravity;
   // 발사 권한: 시야에 들어온 적 중 maxShooters 대만. 이미 가진 적이 우선, 빈자리는 가까운 순
-  const cand = world.enemies.filter((e) => e.alive && e.ai.los && e.enemyType !== 'atgun');
+  const cand = world.enemies.filter((e) => e.alive && e.ai.los && !freeFire(e));
   const keep = cand.filter((e) => e.ai.token).slice(0, CONFIG.ai.maxShooters);
   const rest = cand.filter((e) => !keep.includes(e))
     .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
@@ -118,7 +156,7 @@ export function updateEnemies(world, dt) {
     }
 
     // 발사
-    const token = e.enemyType === 'atgun' || ai.token;
+    const token = freeFire(e) || ai.token;
     const canFire = world.state === 'playing' && token && ai.los && ai.react <= 0 && e.reload <= 0 && ai.aligned && dist <= def.range;
     if (e.enemyType === 'atgun') {
       if (ai.warn > 0) {
@@ -130,6 +168,7 @@ export function updateEnemies(world, dt) {
         emit(world, { type: 'atWarn', id: e.id, time: def.warn });
       }
     } else if (canFire) fireAt(world, e, diff);
+    if (e.subs) updateSubs(world, e, dt, diff, dist);
   }
 
   // 잔해가 너무 많으면 오래된 것부터 치움
@@ -155,6 +194,14 @@ function decideMove(world, e, dist, dt) {
       const gx = p.x + Math.sin(ang) * def.flankDist, gz = p.z + Math.cos(ang) * def.flankDist;
       if (Math.hypot(gx - e.x, gz - e.z) < 6) ai.side *= -1;
       return driveToward(world, e, gx, gz, 1, 0, dt);
+    }
+    case 'boss': {
+      // 천천히 밀고 들어온 뒤, 정면 장갑을 내 쪽으로 돌리며 버틴다
+      // (벽에 가려 안 보이면 보일 때까지 더 밀고 들어온다)
+      const stop = ai.los ? CONFIG.boss.holdDist : CONFIG.boss.closeDist;
+      if (dist > stop) return driveToward(world, e, p.x, p.z, 1, stop, dt);
+      const d = wrapAngle(toPlayer - e.yaw);
+      return [0, clamp(d * 2.5, -1, 1)];
     }
     case 'heavy': {
       if (ai.los && dist <= def.range) {

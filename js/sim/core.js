@@ -10,9 +10,10 @@ export function emit(world, ev) { world.events.push(ev); }
 
 export function enemyCfg(type) {
   const def = CONFIG.enemies[type];
-  const body = def.body === 'atgun' ? CONFIG.atgunBody : CONFIG.tanks[def.body];
+  const body = def.body === 'atgun' ? CONFIG.atgunBody : def.body === 'boss' ? CONFIG.bossBody : CONFIG.tanks[def.body];
+  const extra = def.body === 'boss' ? { engine: CONFIG.boss.engine, sub: CONFIG.boss.sub } : {};
   return {
-    ...body, name: def.name, hp: def.hp, damage: def.damage, reload: def.reload,
+    ...body, ...extra, name: def.name, hp: def.hp, damage: def.damage, reload: def.reload,
     maxSpeed: def.maxSpeed, reverseSpeed: def.maxSpeed * 0.5,
     turnRate: def.turnRate, turretRate: def.turretRate,
   };
@@ -60,10 +61,30 @@ export function hullBox(t) {
 export function tankBoxes(t) {
   const tu = t.cfg.turret;
   const piv = turretPivot(t);
-  return [
+  const boxes = [
     { part: 'hull', box: hullBox(t) },
     { part: 'turret', box: { x: piv[0], y: tu.y, z: piv[2], yaw: t.turretYaw, hw: tu.w / 2, hh: tu.h / 2, hl: tu.l / 2 } },
   ];
+  if (t.cfg.engine) boxes.push({ part: 'engine', box: engineBox(t) });
+  if (t.subs) {
+    const S = t.cfg.sub;
+    for (const s of t.subs) {
+      const [x, z] = subPos(t, s);
+      boxes.push({ part: 'sub', box: { x, y: S.y, z, yaw: t.yaw + s.rel, hw: S.w / 2, hh: S.h / 2, hl: S.l / 2 } });
+    }
+  }
+  return boxes;
+}
+// 보스: 차체 뒤로 튀어나온 엔진 블록 (약점)
+export function engineBox(t) {
+  const E = t.cfg.engine, h = t.cfg.hull;
+  const [ox, oz] = localToWorld(0, -(h.l / 2 + E.l / 2 - E.overlap), t.yaw);
+  return { x: t.x + ox, y: E.y, z: t.z + oz, yaw: t.yaw, hw: E.w / 2, hh: E.h / 2, hl: E.l / 2 };
+}
+// 보스 보조 포탑의 월드 위치 [x, z]
+export function subPos(t, s) {
+  const [ox, oz] = localToWorld(s.ox, s.oz, t.yaw);
+  return [t.x + ox, t.z + oz];
 }
 export function droneBox(d) {
   const c = CONFIG.enemies.drone;
@@ -151,19 +172,24 @@ export function aimTurretAt(t, point, dt, ammoKey = t.ammo) {
 }
 
 // ── 발사 ──
+export function spawnShell(world, pos, dir, ammoKey, owner, damage) {
+  const ammo = CONFIG.ammo[ammoKey];
+  if (world.shells.length >= CONFIG.shell.maxCount) world.shells.shift();
+  world.shells.push({
+    id: newId(), pos, vel: [dir[0] * ammo.speed, dir[1] * ammo.speed, dir[2] * ammo.speed],
+    ammo: ammoKey, owner: owner.id, team: owner.team, age: 0, damage,
+  });
+}
 export function fireShell(world, t, errYaw = 0, errPitch = 0) {
   const ammo = CONFIG.ammo[t.ammo];
   const d = dirFromYawPitch(t.turretYaw + errYaw, t.gunPitch + errPitch);
   const m = muzzlePos(t, gunDir(t));
-  if (world.shells.length >= CONFIG.shell.maxCount) world.shells.shift();
-  world.shells.push({
-    id: newId(), pos: m, vel: [d[0] * ammo.speed, d[1] * ammo.speed, d[2] * ammo.speed],
-    ammo: t.ammo, owner: t.id, team: t.team, age: 0, damage: t.cfg.damage * ammo.damageMul,
-  });
+  const damage = t.cfg.damage * ammo.damageMul;
+  spawnShell(world, m, d, t.ammo, t, damage);
   t.reload = t.cfg.reload;
   t.recoil = 1;
   if (t === world.player) world.stats.shots++;
-  emit(world, { type: 'fire', pos: m, dir: d, ammo: t.ammo, id: t.id, player: t === world.player });
+  emit(world, { type: 'fire', pos: m, dir: d, ammo: t.ammo, id: t.id, player: t === world.player, damage });
   if (t.ammo === 'HE') {
     t.heAmmo--;
     if (t.heAmmo <= 0) { t.heAmmo = 0; t.ammo = 'AP'; emit(world, { type: 'ammo', ammo: 'AP', empty: true }); }
@@ -184,8 +210,9 @@ export function shellHit(world, s, hit) {
       if (byPlayer) world.stats.ricochets++;
       emit(world, { type: 'ricochet', pos, id: tk.id, angle: arm.angle, part: hit.part, byPlayer });
     } else {
-      const dmg = Math.round(s.damage * arm.mul);
-      emit(world, { type: 'hit', pos, id: tk.id, dmg, face: arm.face, angle: arm.angle, part: hit.part, ammo: s.ammo, byPlayer });
+      const engine = hit.part === 'engine';                 // 보스 엔진: 맞은 면과 상관없이 ×2
+      const dmg = Math.round(s.damage * (engine ? tk.cfg.engine.mul : arm.mul));
+      emit(world, { type: 'hit', pos, id: tk.id, dmg, face: arm.face, angle: arm.angle, part: hit.part, ammo: s.ammo, byPlayer, engine });
       applyDamage(world, tk, dmg, s.owner, pos);
     }
     if (byPlayer) world.hitstop = CONFIG.feel.hitstop;
@@ -329,6 +356,15 @@ export function resolveTankCollisions(world, t) {
   }
   for (const w of world.walls) {
     if (!w.alive) continue;
+    if (t.cfg.crushWalls) {
+      // 요새전차는 벽에 막히지 않고 밀어 부순다 (잠깐 느려짐)
+      const [lx, lz] = worldToLocal(t.x - w.x, t.z - w.z, w.yaw);
+      if (Math.hypot(lx - clamp(lx, -w.hw, w.hw), lz - clamp(lz, -w.hl, w.hl)) < r * t.cfg.crushReach) {
+        damageStatic(world, w, w.hp, 'wall');
+        t.speed *= t.cfg.crushSlow;
+      }
+      continue;
+    }
     const n = pushOutOfBox(t, w, r);
     if (n) normals.push(n);
   }

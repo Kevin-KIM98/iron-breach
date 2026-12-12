@@ -15,6 +15,7 @@ const PALETTE = {
   main: [0x838f98, 0x5d6870],
   heavy: [0x6a747c, 0x4a5258],
   atgun: [0x6f6c58, 0x4d4b3c],
+  boss: [0x5a3f3a, 0x3a2a28],
 };
 
 export function createRenderer(canvas, world) {
@@ -102,6 +103,7 @@ export function createRenderer(canvas, world) {
           new THREE.MeshBasicMaterial({ color: 0xff2a1a, transparent: true, opacity: 0.8, depthWrite: false }));
         laser.visible = false; scene.add(laser); v.laser = laser;
       }
+      if (t.subs) addBossParts(v, t.cfg, PALETTE.boss);
     }
     return v;
   }
@@ -202,7 +204,8 @@ export function createRenderer(canvas, world) {
         break;
       }
       case 'hit':
-        if (ev.byPlayer) kick(CONFIG.feel.shakeHit);
+        if (ev.byPlayer) kick(ev.engine ? CONFIG.feel.shakeHit * 1.8 : CONFIG.feel.shakeHit);
+        if (ev.engine) for (let i = 0; i < 16; i++) fx.spawnFire(ev.pos, null, 9, 0.5, 1.2);
         for (let i = 0; i < 22; i++) fx.spawnSpark(ev.pos, 14);
         for (let i = 0; i < 7; i++) fx.spawnFire(ev.pos, null, 4, 0.25, 0.9);
         for (let i = 0; i < 5; i++) fx.spawnSmoke(ev.pos, [0, 2, 0], 1, 2.5, 0x5a5450);
@@ -227,6 +230,11 @@ export function createRenderer(canvas, world) {
         if (near < 40) kick(0.25);
         for (let i = 0; i < 36; i++) fx.spawnFire(ev.pos, null, 10, 0.6, 1.6);
         for (let i = 0; i < 18; i++) fx.spawnDebris(ev.pos, 12, 0x3b3530);
+        if (ev.enemyType === 'boss') {
+          kick(0.7);
+          for (let i = 0; i < 40; i++) fx.spawnFire([ev.pos[0] + rs(4), ev.pos[1] + Math.random() * 2, ev.pos[2] + rs(4)], null, 14, 0.9, 2.2);
+          for (let i = 0; i < 20; i++) fx.spawnSmoke(ev.pos, [0, 5, 0], 3, 4, 0x2e2a27);
+        }
         break;
       case 'droneDown': case 'droneBoom':
         for (let i = 0; i < (ev.type === 'droneBoom' ? 30 : 14); i++) fx.spawnFire(ev.pos, null, 8, 0.4, 1.0);
@@ -281,6 +289,14 @@ export function createRenderer(canvas, world) {
       v.turret.rotation.y = t.turretYaw - t.yaw;
       v.gunPivot.rotation.x = -t.gunPitch;
       v.barrel.position.z = v.barrelZ - (t.recoil || 0) * CONFIG.feel.recoil;
+      if (v.subs) {
+        t.subs.forEach((s, i) => {
+          v.subs[i].rotation.y = s.rel;
+          v.subs[i].children[0].position.z = -(s.recoil || 0) * 0.25;
+        });
+        v.glow.visible = t.alive;
+        if (t.alive) v.glow.material.color.setHex(Math.floor(performance.now() / 250) % 2 ? 0xff5a1e : 0xff8a3a);
+      }
       const dead = !t.alive;
       if (dead !== v.dead) {
         v.dead = dead;
@@ -514,6 +530,39 @@ function makeVehicleMesh(cfg, [body, dark], isGun) {
     { geo: new THREE.CylinderGeometry(0.19, 0.19, 0.45, 10), color: dark, pos: [0, 0, cfg.gunLength / 2 - 0.2], rot: [Math.PI / 2, 0, 0] },
   ])));
   return { group: g, turret, gunPivot, barrel, barrelZ, turretY: tu.y, mat, dead: false };
+}
+
+// 보스 「요새전차」: 보조 포탑 2개 + 뒤쪽 엔진 블록(빛나는 약점)
+function addBossParts(v, cfg, [body, dark]) {
+  const mk = (geo) => { const m = new THREE.Mesh(geo, v.mat); m.castShadow = true; m.receiveShadow = true; return m; };
+  const B = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+  const S = cfg.sub, E = cfg.engine, h = cfg.hull;
+  v.subs = S.mounts.map(([ox, oz]) => {
+    const g = new THREE.Group();
+    g.position.set(ox, S.y, oz);
+    g.add(mk(merge([
+      { geo: B(S.w, S.h, S.l), color: body },
+      { geo: new THREE.CylinderGeometry(0.09, 0.11, S.gunLength, 8), color: dark, pos: [0, 0, S.l / 2 + S.gunLength / 2 - 0.2], rot: [Math.PI / 2, 0, 0] },
+    ])));
+    v.group.add(g);
+    return g;
+  });
+  const ez = -(h.l / 2 + E.l / 2 - E.overlap);
+  v.group.add(mk(merge([
+    { geo: B(E.w, E.h, E.l), color: dark, pos: [0, E.y, ez] },
+    { geo: new THREE.CylinderGeometry(0.22, 0.22, 1.2, 8), color: 0x2a2724, pos: [-E.w / 2 + 0.4, E.y + E.h / 2 + 0.5, ez] },
+    { geo: new THREE.CylinderGeometry(0.22, 0.22, 1.2, 8), color: 0x2a2724, pos: [E.w / 2 - 0.4, E.y + E.h / 2 + 0.5, ez] },
+    // 위쪽 장갑판 · 옆 치마
+    { geo: B(h.w * 0.7, 0.35, h.l * 0.45), color: body, pos: [0, h.y + h.h / 2 + 0.1, -h.l * 0.2] },
+    { geo: B(0.25, h.h * 0.55, h.l * 0.9), color: dark, pos: [-h.w / 2 - 0.05, h.y + 0.25, 0] },
+    { geo: B(0.25, h.h * 0.55, h.l * 0.9), color: dark, pos: [h.w / 2 + 0.05, h.y + 0.25, 0] },
+  ])));
+  // 엔진 방열판: 뒤에서 보면 빨갛게 빛난다 (여기를 쏘라는 표시)
+  const glow = new THREE.Mesh(merge([0, 1, 2, 3].map((i) => ({
+    geo: B(E.w * 0.86, 0.14, 0.08), color: 0xffffff, pos: [0, E.y - E.h / 2 + 0.25 + i * 0.27, ez - E.l / 2 - 0.03],
+  }))), new THREE.MeshBasicMaterial({ color: 0xff5a1e }));
+  v.group.add(glow);
+  v.glow = glow;
 }
 
 function makeDroneMesh() {

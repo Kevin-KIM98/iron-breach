@@ -13,8 +13,13 @@ export function initWaves(world) {
 export function waveCount(n) { return Math.round(CONFIG.waves.baseCount + CONFIG.waves.perWave * n); }
 
 // 웨이브 n 의 적 구성 (종류 이름 배열)
+export function isBossWave(n) { return CONFIG.boss.waves.includes(n); }
+export function escortCount(n) { return Math.floor(CONFIG.boss.escortBase + CONFIG.boss.escortPerWave * n); }
+
 export function composeWave(n, rng) {
   const W = CONFIG.waves;
+  // 보스 웨이브: 보스 1대 + 호위 주력 전차
+  if (isBossWave(n)) return ['boss', ...Array(escortCount(n)).fill('main')];
   const total = waveCount(n);
   const list = [];
   const at = n >= W.atgunFrom ? Math.min(1 + Math.floor((n - W.atgunFrom) / W.atgunEvery), W.atgunMax) : 0;
@@ -50,7 +55,7 @@ export function startWave(world) {
   w.phase = 'active';
   w.spawnT = 0;
   w.takenAtStart = world.stats.taken;
-  emit(world, { type: 'waveStart', n: w.n, count: w.total });
+  emit(world, { type: 'waveStart', n: w.n, count: w.total, boss: isBossWave(w.n) });
 }
 
 export function updateWaves(world, dt, input) {

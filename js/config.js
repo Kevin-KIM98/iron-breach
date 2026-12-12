@@ -86,8 +86,34 @@ export const CONFIG = {
       sight: 120, range: 60, scrap: 40, frontRicochet: 60 },
     atgun: { name: '대전차포', body: 'atgun', hp: 200, damage: 90, reload: 4.0, maxSpeed: 0, turnRate: 0, turretRate: 40,
       sight: 150, range: 150, scrap: 30, warn: 1.0 },
+    boss: { name: '요새전차', body: 'boss', hp: 2500, damage: 120, reload: 3.0, maxSpeed: 4, turnRate: 14, turretRate: 28,
+      sight: 120, range: 70, scrap: 200 },
     drone: { name: '자폭 드론', hp: 40, damage: 60, speed: 20, splash: 4, splashMin: 0.6, trigger: 3, fuse: 0.5, cruiseY: 4.5, diveDist: 15, scrap: 5,
       hw: 0.6, hh: 0.3, hl: 0.6 },
+  },
+  // ── M3: 보스 「요새전차」 (웨이브 5·10·15) ──
+  // 포탑 3개: 가운데 주포탑(enemies.boss 의 damage·reload) + 앞쪽 좌우 보조 포탑 2개(sub)
+  boss: {
+    waves: [5, 10, 15],
+    escortBase: 4, escortPerWave: 0.5,          // 호위 주력 전차 수 = 4 + n/2 (내림)
+    holdDist: 40,                               // 이 거리까지 다가온 뒤 정면을 내 쪽으로 돌리며 버틴다
+    closeDist: 9,                               // 벽에 가려 내가 안 보이면 여기까지 더 밀고 들어온다
+    engine: { w: 3.2, h: 1.3, l: 1.4, y: 1.55, overlap: 0.15, mul: 2.0 },   // 뒤쪽 엔진 블록: 주포 직격 피해 ×2
+    sub: {
+      damage: 40, reload: 2.5, turretRate: 70, range: 70,
+      arc: 120,                                 // 차체 정면 기준 좌우로 돌 수 있는 각도 → 뒤쪽 120°는 못 쏜다
+      y: 2.6, w: 1.5, h: 0.7, l: 1.7, gunLength: 2.4,
+      mounts: [[-1.75, 3.2], [1.75, 3.2]],      // 차체 기준 [옆, 앞] 위치
+      firstShot: [1.0, 2.2],                    // 첫 발 엇갈림(초) — 세 포탑이 한꺼번에 쏘지 않게
+    },
+  },
+  bossBody: {
+    hp: 2500, damage: 120, reload: 3.0, maxSpeed: 4, reverseSpeed: 2, accel: 2, brake: 8,
+    turnRate: 14, turretRate: 28, gunPitchRate: 14, gunMinPitch: -6, gunMaxPitch: 18, radius: 4.6,
+    hull: { w: 5.4, h: 2.0, l: 10.0, y: 1.25 },
+    turret: { w: 3.4, h: 1.2, l: 3.8, y: 2.95, back: 0.8 },
+    gunLength: 5.6,
+    crushWalls: true, crushReach: 0.8, crushSlow: 0.5,   // 벽에 닿으면 부수고 지나간다 (닿는 거리 = 반지름×0.8, 속도 절반으로)
   },
   atgunBody: {
     hp: 200, damage: 90, reload: 4.0, maxSpeed: 0, reverseSpeed: 0, accel: 0, brake: 0,

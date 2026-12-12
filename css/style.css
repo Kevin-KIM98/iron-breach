@@ -224,3 +224,14 @@ body.shop #touch { display: none !important; }
 #overlay, #result { z-index: 6; }
 /* 폰: 정비 시간에는 위쪽에 버튼이 있으니 알림 글자를 그 아래로 */
 body.touch.break #toast { top: 222px; font-size: 15px; }
+
+/* 보스 체력 막대 */
+#bossBar { position: absolute; top: 52px; left: 50%; transform: translateX(-50%); width: min(420px, 46vw); display: none; padding: 5px 12px 8px; border-radius: 10px; background: rgba(20,17,13,.6); text-align: center; font-size: 13px; font-weight: 800; color: #ff9a7a; text-shadow: 0 1px 2px #000; }
+#bossBar.show { display: block; }
+#bossBar small { margin-left: 6px; font-weight: 600; color: #f3ead7; opacity: .8; }
+#bossBar .bb { margin-top: 3px; height: 12px; border-radius: 6px; overflow: hidden; background: rgba(0,0,0,.55); border: 1px solid rgba(255,120,90,.5); }
+#bossFill { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #c8321e, #ff6a3a); transition: width .2s; }
+body.touch #bossBar { top: 104px; width: 220px; font-size: 12px; }
+body.touch #bossBar .bb { height: 10px; }
+.f-engine { color: #ff7a2a; font-size: 30px !important; }
+body.touch.boss #toast { top: 154px; font-size: 15px; }   /* 폰: 보스 체력 막대 아래로 */

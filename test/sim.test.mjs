@@ -7,8 +7,8 @@ import {
   createWorld, stepWorld, turretPivot, muzzlePos, predictImpact, castRay, applyDamage, fireShell,
 } from '../js/sim/world.js';
 import { difficulty, spawnEnemy, spawnDrone } from '../js/sim/ai.js';
-import { composeWave, waveCount, startWave, fieldCount } from '../js/sim/waves.js';
-import { aimTurretAt, damageDrone, dropScrap } from '../js/sim/core.js';
+import { composeWave, waveCount, startWave, fieldCount, isBossWave, escortCount } from '../js/sim/waves.js';
+import { aimTurretAt, damageDrone, dropScrap, tankBoxes, engineBox } from '../js/sim/core.js';
 import { buy, shopItem, upgradeCost, canShop, swapTank, tankList } from '../js/sim/shop.js';
 
 const DT = 1 / CONFIG.sim.hz;
@@ -351,12 +351,13 @@ console.log('\n[M2 웨이브]');
   const rng = () => 0.5;
   for (let n = 1; n <= 15; n++) {
     const q = composeWave(n, rng);
+    if (isBossWave(n)) continue;          // 보스 웨이브는 구성이 다르다 (M3 보스 테스트에서 확인)
     if (q.length !== Math.round(4 + 1.6 * n)) ok = false;
     if (n < 4 && q.includes('heavy')) rule = false;
     if (n < 3 && q.includes('atgun')) rule = false;
     if (n < 6 && q.includes('drone')) rule = false;
   }
-  check('웨이브 n의 적 수 = 4 + 1.6×n', ok);
+  check('웨이브 n의 적 수 = 4 + 1.6×n (보스 웨이브 제외)', ok);
   check('중전차는 4, 대전차포는 3, 드론은 6웨이브부터 나온다', rule);
 }
 {
@@ -666,6 +667,155 @@ console.log('\n[M3 탱크 해금]');
     check('저장된 해금 기록이 있으면 처음부터 그 탱크로 시작할 수 있다', w.tankKey === 'light' && w.player.maxHp === 320 && w.unlocked.length === 2);
     const w2 = createWorld({ mode: 'waves', tank: 'heavy' });
     check('해금하지 않은 탱크로는 시작할 수 없다', w2.tankKey === 'medium' && w2.player.maxHp === 500);
+  }
+}
+
+console.log('\n[M3 보스 「요새전차」]');
+{
+  const B = CONFIG.enemies.boss, S = CONFIG.boss.sub;
+  {
+    let only = true;
+    for (let n = 1; n <= 15; n++) {
+      const q = composeWave(n, () => 0.5);
+      const bosses = q.filter(t => t === 'boss').length;
+      if ([5, 10, 15].includes(n)) { if (bosses !== 1 || q[0] !== 'boss' || q.slice(1).some(t => t !== 'main')) only = false; }
+      else if (bosses !== 0) only = false;
+    }
+    check('웨이브 5·10·15에만 보스 1대가 나온다 (나머지는 호위 주력 전차)', only);
+    check('호위 주력 전차 수 = 4 + n/2 (5웨이브 6대 · 10웨이브 9대 · 15웨이브 11대)',
+      composeWave(5, () => 0.5).length === 7 && composeWave(10, () => 0.5).length === 10 && composeWave(15, () => 0.5).length === 12
+      && escortCount(5) === 6 && escortCount(10) === 9 && escortCount(15) === 11);
+  }
+  // 빈 경기장에 보스 하나. still: 움직이지도 보지도 않는 과녁 상태
+  const bossArena = (x, z, yaw, still = false) => {
+    const w = arena();
+    w.player.x = 0; w.player.z = 0; w.player.yaw = 0; w.player.turretYaw = 0;
+    const b = spawnEnemy(w, 'boss', x, z, yaw);
+    if (still) { b.cfg = { ...b.cfg, maxSpeed: 0, reverseSpeed: 0, turnRate: 0 }; b.def = { ...b.def, sight: 0 }; }
+    return [w, b];
+  };
+  {
+    const [w, b] = bossArena(0, 100, Math.PI);
+    const parts = tankBoxes(b).map(x => x.part);
+    check('보스 체력 2500, 포탑 3개(주포탑 1 + 보조 2), 엔진 블록 1개',
+      b.hp === 2500 && b.maxHp === 2500 && b.subs.length === 2 && parts.filter(p => p === 'turret').length === 1
+      && parts.filter(p => p === 'sub').length === 2 && parts.filter(p => p === 'engine').length === 1, parts.join(','));
+    w.godMode = true;
+    let vmax = 0;
+    runLog(w, {}, 10, () => { vmax = Math.max(vmax, Math.abs(b.speed)); });
+    check('보스는 4 m/s 로 천천히 다가온다', vmax <= 4.0001 && vmax > 3.5 && b.z < 100 - 25, `최고 ${vmax.toFixed(2)}, z ${b.z.toFixed(1)}`);
+  }
+  {
+    // 정면 50m: 세 포탑이 모두 쏜다
+    const [w, b] = bossArena(0, 50, Math.PI);
+    w.godMode = true;
+    const shots = { main: [], 0: [], 1: [] };
+    runLog(w, {}, 15, (t) => {
+      for (const e of w.events) if (e.type === 'fire' && e.id === b.id) shots[e.sub ?? 'main'].push([t, e.damage]);
+      w.events.length = 0;
+    });
+    check('포탑 3개가 각자 쏜다 (주포 피해 120, 보조 포탑 피해 40)',
+      shots.main.length >= 3 && shots[0].length >= 3 && shots[1].length >= 3
+      && shots.main.every(([, d]) => d === 120) && [...shots[0], ...shots[1]].every(([, d]) => d === 40),
+      `주포 ${shots.main.length}발, 보조 ${shots[0].length}/${shots[1].length}발`);
+    const gap = shots.main[1][0] - shots.main[0][0];
+    check('보스 주포 장전 3.0초', Math.abs(gap - B.reload) < 0.1, `${gap.toFixed(2)}`);
+    check('보스 포탄에 맞으면 내 체력이 실제로 준다 (무적 아닐 때)', (() => {
+      const [w2] = bossArena(0, 30, Math.PI);
+      run(w2, {}, 12);
+      return w2.player.hp < w2.player.maxHp;
+    })());
+  }
+  {
+    // 바로 뒤에 붙으면 보조 포탑은 못 쏘고(뒤쪽 120° 사각), 주포탑만 쏜다
+    const [w, b] = bossArena(0, 30, 0, true);     // 보스가 나를 등지고 서 있다
+    b.def = { ...b.def, sight: 120 };
+    w.godMode = true;
+    let main = 0, sub = 0;
+    runLog(w, {}, 15, () => {
+      for (const e of w.events) if (e.type === 'fire' && e.id === b.id) { if (e.sub == null) main++; else sub++; }
+      w.events.length = 0;
+    });
+    check('보스 뒤쪽은 보조 포탑의 사각이다 (주포탑만 쏜다)', main >= 2 && sub === 0, `주포 ${main}, 보조 ${sub}`);
+  }
+  {
+    // 엔진 2배: 같은 철갑탄으로 측면 / 뒤쪽 차체 / 뒤쪽 엔진
+    const shot = (bossYaw, aimOf) => {
+      const [w, b] = bossArena(0, 40, bossYaw, true);
+      const aim = aimOf(b);
+      run(w, { aimPoint: aim }, 2); w.events = [];
+      run(w, { aimPoint: aim, fire: true }, DT); run(w, { aimPoint: aim }, 1);
+      const h = w.events.find(e => e.type === 'hit' && e.byPlayer);
+      return h ? { dmg: h.dmg, part: h.part, engine: h.engine, hp: b.hp } : {};
+    };
+    const side = shot(Math.PI / 2, (b) => [b.x, b.cfg.hull.y, b.z]);
+    const eng = shot(0, (b) => { const e = engineBox(b); return [e.x, e.y, e.z]; });
+    const rearHull = shot(0, (b) => [b.x + b.cfg.hull.w / 2 - 0.4, 0.6, b.z - b.cfg.hull.l / 2]);
+    check('보스 뒤쪽 엔진은 2배 피해 (측면 70 → 엔진 140)', side.dmg === 70 && eng.dmg === 140 && eng.part === 'engine' && eng.engine === true && eng.hp === 2500 - 140,
+      `측면 ${side.dmg}, 엔진 ${eng.dmg}(${eng.part})`);
+    check('엔진을 벗어난 뒤쪽 차체는 보통 후면 피해 (1.5배 = 105)', rearHull.dmg === 105 && rearHull.part === 'hull', `${rearHull.dmg}(${rearHull.part})`);
+  }
+  {
+    const [w, b] = bossArena(60, 60, 0, true);
+    applyDamage(w, b, 2499);
+    check('체력이 남아 있으면 보스는 죽지 않는다', b.alive && b.hp === 1);
+    applyDamage(w, b, 1);
+    const drop = w.scraps[w.scraps.length - 1];
+    check('보스를 격파하면 스크랩 200이 떨어진다', !b.alive && drop && drop.amount === 200, `${drop && drop.amount}`);
+  }
+  {
+    // 보스는 벽에 막히지 않고 부수고 온다
+    const [w, b] = bossArena(0, 90, Math.PI);
+    w.godMode = true;
+    const wall = { id: 999001, x: 0, z: 60, yaw: 0, hw: 6, hh: 1.4, hl: 0.45, y: 1.4, hp: 400, maxHp: 400, alive: true };
+    w.walls = [wall];
+    run(w, {}, 20);
+    check('보스는 벽을 부수고 다가온다', !wall.alive && b.z < 58, `벽 ${wall.alive ? '남음' : '부서짐'}, z ${b.z.toFixed(1)}`);
+  }
+  {
+    // 실제 웨이브 5: 보스가 나오고, 무적 봇이 잡으면 다음 웨이브로 넘어간다
+    const w = createWorld({ mode: 'waves' });
+    w.godMode = true;
+    w.wave.n = 4; w.wave.timer = 0;
+    let bossSeen = false, bossDead = false, t6 = null, steps = 0, escorts = 0, maxBoss = 0;
+    const bot = () => {
+      const p = w.player;
+      let best = null, bd = 1e9;
+      for (const e of w.enemies) if (e.alive) { const d = Math.hypot(e.x - p.x, e.z - p.z); if (d < bd) { bd = d; best = [e.x, 1.0, e.z]; } }
+      return { aimPoint: best, fire: !!best, nextWave: true };
+    };
+    const t0 = performance.now();
+    runLog(w, bot, 420, (t) => {
+      steps++;
+      for (const e of w.events) {
+        if (e.type === 'spawn' && e.enemyType === 'boss') bossSeen = true;
+        if (e.type === 'spawn' && e.enemyType === 'main') escorts++;
+        if (e.type === 'destroyed' && e.enemyType === 'boss') bossDead = true;
+        if (e.type === 'waveStart' && e.n === 6 && t6 === null) t6 = t;
+      }
+      w.events.length = 0;
+      if (w.wave.n === 5) maxBoss = Math.max(maxBoss, w.enemies.filter(e => e.alive && e.enemyType === 'boss').length);
+    });
+    const ms = (performance.now() - t0) / steps;
+    check('웨이브 5에 보스 1대와 호위 6대가 실제로 나온다', bossSeen && maxBoss === 1 && escorts >= 6, `보스 ${maxBoss}, 호위 ${escorts}`);
+    check('보스를 격파하고 호위를 정리하면 웨이브 6으로 넘어간다 (7분 안)', bossDead && t6 !== null && w.unlocked.includes('light'), `보스 ${bossDead ? '격파' : '생존'}, 웨이브 ${w.wave.n}`);
+    check('보스 웨이브 시뮬레이션 1스텝 평균 1.5ms 미만', ms < 1.5, `${ms.toFixed(3)}ms`);
+  }
+  {
+    // 웨이브 15: 보스와 호위를 모두 격파하면 승리
+    const w = createWorld({ mode: 'waves' });
+    w.godMode = true;
+    w.wave.n = 14; w.wave.timer = 0;
+    run(w, {}, 1);
+    const boss = w.enemies.find(e => e.enemyType === 'boss');
+    w.wave.queue = [];
+    for (const e of w.enemies) if (e !== boss) applyDamage(w, e, 99999);
+    run(w, {}, DT);
+    const before = w.state;
+    applyDamage(w, boss, 99999);
+    w.events = [];
+    run(w, {}, DT);
+    check('웨이브 15의 보스가 살아 있으면 끝나지 않고, 격파하면 승리한다', !!boss && before === 'playing' && w.state === 'won' && w.events.some(e => e.type === 'gameOver' && e.won), `${before} → ${w.state}`);
   }
 }
 

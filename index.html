@@ -28,6 +28,7 @@
   <!-- 위 가운데: 웨이브 -->
   <div id="topbar"><b>IRON BREACH</b> <span id="modeText">M1 사격장</span><span id="scrap"></span></div>
   <div id="waveBanner"></div>
+  <div id="bossBar"><span>보스 「요새전차」 <small>약점: 뒤쪽 엔진</small></span><div class="bb"><i id="bossFill"></i></div></div>
 
   <!-- 오른쪽 위: 레이더 + 기록 -->
   <div id="radarBox"><canvas id="radar" width="320" height="320"></canvas></div>
@@ -125,7 +126,8 @@
     </table>
     <p class="tip">정면 0.7배 · 측면 1.0배 · <b>후면 1.5배</b> 피해. 너무 비스듬히 맞으면 <b>도탄</b>.<br>
       조준 원: <span class="g">초록 관통</span> · <span class="y">노랑 도탄 위험</span> · <span class="r">빨강 사거리 밖</span><br>
-      <span class="r">빨간 조준선</span>이 보이면 1초 뒤 대전차포가 쏩니다. 피하세요.</p>
+      <span class="r">빨간 조준선</span>이 보이면 1초 뒤 대전차포가 쏩니다. 피하세요.<br>
+      웨이브 5·10·15의 보스 「요새전차」는 <b>뒤쪽 엔진이 2배 피해</b>. 뒤로 돌면 보조 포탑도 못 쏩니다.</p>
     <div id="startTanks" class="shopGrid"></div>
     <button id="startWaves" class="big">웨이브 서바이벌 시작</button>
     <button id="startRange" class="sec">사격장 연습</button>
