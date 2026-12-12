@@ -152,3 +152,27 @@ export function updatePickups(world) {
     return false;
   });
 }
+
+// ── 스크랩: 가까이 가면 빨려와 흡수 ──
+export function updateScraps(world, dt) {
+  const p = world.player;
+  if (!world.scraps.length || !p.alive) return;
+  const S = CONFIG.scrap;
+  let got = false;
+  for (const k of world.scraps) {
+    const dx = p.x - k.x, dz = p.z - k.z;
+    const d = Math.hypot(dx, dz);
+    if (d <= S.collect) {
+      world.scrap += k.amount;
+      k.taken = true; got = true;
+      emit(world, { type: 'scrapGet', amount: k.amount, pos: [p.x, 2.2, p.z] });
+      continue;
+    }
+    k.pulled = d <= S.magnet;
+    if (k.pulled) {
+      const step = Math.min(S.flySpeed * dt, d);
+      k.x += dx / d * step; k.z += dz / d * step;
+    }
+  }
+  if (got) world.scraps = world.scraps.filter((k) => !k.taken);
+}

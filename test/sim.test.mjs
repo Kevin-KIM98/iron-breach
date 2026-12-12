@@ -8,7 +8,7 @@ import {
 } from '../js/sim/world.js';
 import { difficulty, spawnEnemy, spawnDrone } from '../js/sim/ai.js';
 import { composeWave, waveCount, startWave, fieldCount } from '../js/sim/waves.js';
-import { aimTurretAt } from '../js/sim/core.js';
+import { aimTurretAt, damageDrone, dropScrap } from '../js/sim/core.js';
 
 const DT = 1 / CONFIG.sim.hz;
 let pass = 0, fail = 0;
@@ -426,7 +426,56 @@ console.log('\n[M2 실제 맵]');
   const ms = (performance.now() - t0) / steps;
   check('봇이 무적으로 싸우면 10분 안에 웨이브 4 이상 진행된다 (전체 흐름 확인)', w.wave.n >= 4, `웨이브 ${w.wave.n}, 격파 ${w.stats.kills}`);
   check('실전 시뮬레이션 1스텝 평균 1.5ms 미만', ms < 1.5, `${ms.toFixed(3)}ms`);
-  check('격파하면 스크랩이 쌓인다', w.scrap > 0, `${w.scrap}`);
+  check('실전에서 격파하면 스크랩이 생긴다 (땅 + 주운 것)', w.scrap + w.scraps.reduce((a, k) => a + k.amount, 0) > 0, `주움 ${w.scrap}, 땅 ${w.scraps.length}개`);
+}
+
+console.log('\n[M3 스크랩]');
+{
+  // 빈 경기장: 웨이브 없이 적만 직접 세운다
+  const field = () => {
+    const w = createWorld({ mode: 'waves' });
+    w.wave = null; w.walls = []; w.rocks = []; w.crates = [];
+    w.player.x = 0; w.player.z = 0; w.player.yaw = 0;
+    return w;
+  };
+  const w = field();
+  const e = spawnEnemy(w, 'main', 0, 40, Math.PI);
+  w.events = [];
+  applyDamage(w, e, 9999);
+  const k = w.scraps[0];
+  check('격파하면 그 자리에 스크랩이 떨어진다 (바로 쌓이지 않음)',
+    w.scrap === 0 && w.scraps.length === 1 && k.amount === CONFIG.enemies.main.scrap && Math.hypot(k.x - e.x, k.z - e.z) < 6
+    && w.events.some(ev => ev.type === 'scrapDrop'), `scrap ${w.scrap}, 땅 ${w.scraps.length}`);
+  run(w, {}, 3);
+  check('멀리 있으면 그대로 땅에 남는다', w.scrap === 0 && w.scraps.length === 1 && w.scraps[0].x === k.x && w.scraps[0].z === k.z);
+  // 가까이 간다
+  w.player.x = k.x; w.player.z = k.z - CONFIG.scrap.magnet + 1;
+  w.events = [];
+  run(w, {}, 1.5);
+  check('가까이 가면 빨려와 흡수되고 스크랩이 쌓인다', w.scrap === CONFIG.enemies.main.scrap && w.scraps.length === 0 && w.events.some(ev => ev.type === 'scrapGet'), `scrap ${w.scrap}`);
+
+  const w2 = field();
+  const amounts = {};
+  for (const type of ['scout', 'main', 'heavy', 'atgun']) {
+    const t = spawnEnemy(w2, type, 60, 60, 0);
+    applyDamage(w2, t, 9999);
+    amounts[type] = w2.scraps[w2.scraps.length - 1].amount;
+  }
+  const d = spawnDrone(w2, -60, 60);
+  w2.events = [];
+  run(w2, { aimPoint: [0, 1, 50] }, DT);   // 드론이 아직 멀리 있을 때 기관총 대신 직접 피해
+  const dz = d.z, dx = d.x;
+  check('종류별 스크랩: 정찰 10 / 주력 20 / 중전차 40 / 대전차포 30',
+    amounts.scout === 10 && amounts.main === 20 && amounts.heavy === 40 && amounts.atgun === 30, JSON.stringify(amounts));
+  damageDrone(w2, d, 999);
+  const last = w2.scraps[w2.scraps.length - 1];
+  check('드론을 격추하면 그 아래 땅에 스크랩 5가 떨어진다', last.amount === 5 && Math.hypot(last.x - dx, last.z - dz) < 1, `${last.amount}`);
+
+  const w3 = field();
+  let total = 0;
+  for (let i = 0; i < CONFIG.scrap.maxOnField + 15; i++) { dropScrap(w3, 50 + i, 50, 10); total += 10; }
+  check(`땅의 스크랩은 ${CONFIG.scrap.maxOnField}개를 넘지 않고, 합친 금액은 그대로다`,
+    w3.scraps.length === CONFIG.scrap.maxOnField && w3.scraps.reduce((a, s) => a + s.amount, 0) === total, `${w3.scraps.length}개`);
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);

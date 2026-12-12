@@ -253,7 +253,11 @@ export function applyDamage(world, tk, dmg, sourceId, fromPos) {
     } else {
       world.stats.kills++;
       if (tk.kind === 'target') tk.respawn = CONFIG.target.respawn;
-      if (tk.def) world.scrap += tk.def.scrap;
+      if (tk.def) {
+        // 잔해에 가려지지 않게 차체 바로 옆에 떨어뜨린다
+        const a = world.rng() * Math.PI * 2, d = tk.cfg.radius + CONFIG.scrap.dropGap;
+        dropScrap(world, tk.x + Math.sin(a) * d, tk.z + Math.cos(a) * d, tk.def.scrap);
+      }
     }
   }
 }
@@ -264,9 +268,21 @@ export function damageDrone(world, d, dmg) {
   if (d.hp <= 0) {
     d.alive = false;
     world.stats.kills++;
-    world.scrap += CONFIG.enemies.drone.scrap;
+    dropScrap(world, d.x, d.z, CONFIG.enemies.drone.scrap);
     emit(world, { type: 'droneDown', id: d.id, pos: [d.x, d.y, d.z] });
   }
+}
+
+// 스크랩을 땅에 떨어뜨린다 (바로 쌓이지 않는다 — 가까이 가서 주워야 한다)
+export function dropScrap(world, x, z, amount) {
+  if (amount <= 0) return;
+  const S = CONFIG.scrap;
+  world.scraps.push({ id: newId(), x, z, amount, pulled: false });
+  if (world.scraps.length > S.maxOnField) {
+    const old = world.scraps.shift();
+    world.scraps[0].amount += old.amount;
+  }
+  emit(world, { type: 'scrapDrop', pos: [x, 0.6, z], amount });
 }
 
 export function damageStatic(world, o, dmg, kind) {

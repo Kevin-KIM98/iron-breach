@@ -157,3 +157,6 @@ body.touch #gunReticle { width: 44px; height: 44px; margin: -22px 0 0 -22px; }
   button.sec { padding: 8px; }
   #resStats { margin: 8px 0 12px; font-size: 13px; }
 }
+
+/* ── M3 ── */
+.f-scrap { color: #ffcf6a; font-size: 18px !important; }

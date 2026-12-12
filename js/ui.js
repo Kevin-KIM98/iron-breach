@@ -73,8 +73,9 @@ export function createUI(world) {
       case 'atWarn': toast('⚠ 대전차포 조준! 움직이세요'); break;
       case 'droneArm': toast('⚠ 드론 폭발 직전!'); break;
       case 'pickup': floater(ev.pos, ev.kind === 'repair' ? `+${ev.amount} 수리` : `+${ev.amount} 고폭탄`, 'f-heal'); break;
+      case 'scrapGet': floater(ev.pos, `+${ev.amount} 스크랩`, 'f-scrap'); break;
       case 'waveStart': banner(`웨이브 ${ev.n}`, `적 ${ev.count}대`); break;
-      case 'waveClear': banner('웨이브 클리어!', ev.noDamage ? `무피격 보너스 +${CONFIG.waves.noWreckBonus} 스크랩` : `정비 시간 ${CONFIG.waves.breakTime}초 · 보급 상자를 주우세요`); break;
+      case 'waveClear': banner('웨이브 클리어!', ev.noDamage ? `무피격 보너스 +${CONFIG.waves.noWreckBonus} 스크랩` : `정비 시간 ${CONFIG.waves.breakTime}초 · 스크랩과 보급 상자를 주우세요`); break;
       case 'playerHit': {
         flashA = Math.min(1, flashA + ev.dmg / 80);
         if (ev.from) {
@@ -210,6 +211,11 @@ export function createUI(world) {
       const [x, y] = toScreen(k.x, k.z); if (!inside(x, y)) continue;
       c.fillStyle = k.type === 'repair' ? '#6dff8a' : '#ffd84a';
       c.fillRect(x - 6, y - 6, 12, 12);
+    }
+    c.fillStyle = '#ffcf6a';
+    for (const k of world.scraps) {
+      const [x, y] = toScreen(k.x, k.z); if (!inside(x, y)) continue;
+      c.beginPath(); c.moveTo(x, y - 5); c.lineTo(x + 5, y); c.lineTo(x, y + 5); c.lineTo(x - 5, y); c.closePath(); c.fill();
     }
     for (const t of [...world.targets, ...world.enemies]) {
       const [x, y] = toScreen(t.x, t.z);

@@ -1,6 +1,6 @@
 // 게임 시뮬레이션 진입점 (화면과 분리 — 브라우저 없이도 돌아간다)
 import { CONFIG } from '../config.js';
-import { DEG, localToWorld, dirFromYawPitch, makeRng } from './math.js';
+import { DEG, localToWorld, dirFromYawPitch, makeRng, wrapAngle } from './math.js';
 import { armorCheck } from './combat.js';
 import {
   makeTank, turretPivot, gunDir, muzzlePos, tankBoxes, castSegment, castRay, moveTank, aimTurretAt,
@@ -8,7 +8,7 @@ import {
 } from './core.js';
 import { rangeLayout, crossroadsLayout, newId } from './map.js';
 import { updateEnemies, updateDrones } from './ai.js';
-import { initWaves, updateWaves, updatePickups } from './waves.js';
+import { initWaves, updateWaves, updatePickups, updateScraps } from './waves.js';
 
 export { turretPivot, gunDir, muzzlePos, tankBoxes, castSegment, castRay, fireShell, applyDamage, makeTank };
 
@@ -24,7 +24,7 @@ export function createWorld({ mode = 'range', seed = 7 } = {}) {
     gates: L.gates, atSlots: L.atSlots, roads: L.roads,
     shells: [], tracers: [], events: [],
     stats: { shots: 0, hits: 0, damage: 0, kills: 0, ricochets: 0, taken: 0 },
-    scrap: 0, wave: null,
+    scrap: 0, scraps: [], wave: null,
   };
   if (mode === 'range') {
     const T = (x, dist, yawDeg, extra) =>
@@ -79,6 +79,7 @@ export function stepWorld(world, input, dt) {
   updateShells(world, dt);
   updateTracers(world, dt);
   updatePickups(world);
+  updateScraps(world, dt);
   updateWaves(world, dt, input);
 }
 
@@ -128,13 +129,16 @@ function fireTracer(world, p, aimPoint) {
   const piv = turretPivot(p);
   const [rx, rz] = localToWorld(-0.5, 0, p.turretYaw);
   const start = [piv[0] + rx + (m[0] - piv[0]) * 0.45, piv[1] + 0.1, piv[2] + rz + (m[2] - piv[2]) * 0.45];
-  let pitch = p.gunPitch;
+  let pitch = p.gunPitch, yaw = p.turretYaw;
   if (aimPoint) {
     const h = Math.hypot(aimPoint[0] - start[0], aimPoint[2] - start[2]);
     pitch = Math.max(c.gunMinPitch * DEG, Math.min(c.gunMaxPitch * DEG, Math.atan2(aimPoint[1] - start[1], h)));
+    // 기관총은 포 옆에 달려 있어서 그대로 쏘면 옆으로 빗나간다 → 포탑이 거의 맞았으면 조준점으로 모아 쏜다
+    const off = wrapAngle(Math.atan2(aimPoint[0] - start[0], aimPoint[2] - start[2]) - p.turretYaw);
+    if (Math.abs(off) <= mg.convergeDeg * DEG) yaw += off;
   }
   const s = mg.spreadDeg * DEG;
-  const d = dirFromYawPitch(p.turretYaw + (Math.random() - 0.5) * s, pitch + (Math.random() - 0.5) * s);
+  const d = dirFromYawPitch(yaw + (world.rng() - 0.5) * s, pitch + (world.rng() - 0.5) * s);
   if (world.tracers.length >= CONFIG.perf.maxTracers) world.tracers.shift();
   world.tracers.push({ id: newId(), pos: start, vel: [d[0] * mg.speed, d[1] * mg.speed, d[2] * mg.speed], owner: p.id, team: p.team, age: 0 });
   emit(world, { type: 'mg', pos: start, dir: d });

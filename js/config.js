@@ -50,7 +50,8 @@ export const CONFIG = {
   // 맞은 면에 따른 피해 배수와 도탄 각도
   armor: { front: 0.7, side: 1.0, rear: 1.5, top: 1.0, ricochetAngle: 70 },
 
-  mg: { rate: 10, damage: 4, speed: 400, spreadDeg: 0.8, heatPerShot: 0.055, coolPerSec: 0.35, lockTime: 2.0, life: 1.0 },
+  mg: { rate: 10, damage: 4, speed: 400, spreadDeg: 0.8, heatPerShot: 0.055, coolPerSec: 0.35, lockTime: 2.0, life: 1.0,
+    convergeDeg: 3 },   // 포탑이 이 각도 안으로 맞으면 기관총을 조준점으로 모아 쏜다
 
   shell: { life: 6, maxCount: 40 },
 
@@ -129,4 +130,13 @@ export const CONFIG = {
   },
 
   pickups: { repair: 0.3, ammo: 3, radius: 3.2, perBreak: { repair: 2, ammo: 1 } },
+
+  // ── M3: 스크랩 (적을 격파하면 땅에 떨어지고, 가까이 가면 빨려와 흡수된다) ──
+  scrap: {
+    dropGap: 1.2,           // 잔해 옆으로 이만큼 떨어져서 놓인다 (잔해에 가려지지 않게)
+    magnet: 9,              // 이 거리 안에 들어오면 내 탱크 쪽으로 빨려온다
+    collect: 2.5,           // 이 거리 안이면 흡수
+    flySpeed: 26,           // 빨려오는 속도
+    maxOnField: 40,         // 땅에 남는 최대 개수 (넘으면 오래된 것끼리 합쳐짐 — 금액은 유지)
+  },
 };

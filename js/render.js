@@ -115,6 +115,16 @@ export function createRenderer(canvas, world) {
   tracerInst.frustumCulled = false;
   scene.add(shellInst, tracerInst);
 
+  // ── 스크랩 (땅에 떨어진 고철 — 인스턴스 한 번에) ──
+  const scrapInst = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.8, 0),
+    new THREE.MeshStandardMaterial({ color: 0xffc24a, emissive: 0x6a4500, roughness: 0.35, metalness: 0.7, flatShading: true }), CONFIG.scrap.maxOnField);
+  scrapInst.frustumCulled = false; scrapInst.count = 0; scrapInst.castShadow = true;
+  // 멀리서도 보이게 세우는 빛기둥
+  const beamInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.3, 7, 6, 1, true).translate(0, 3.5, 0),
+    new THREE.MeshBasicMaterial({ color: 0xffc24a, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }), CONFIG.scrap.maxOnField);
+  beamInst.frustumCulled = false; beamInst.count = 0;
+  scene.add(scrapInst, beamInst);
+
   const fx = new Particles(scene, CONFIG.perf.maxParticles);
 
   // ── 무한궤도 자국 ──
@@ -237,6 +247,9 @@ export function createRenderer(canvas, world) {
       case 'pickup':
         for (let i = 0; i < 14; i++) fx.spawnSpark(ev.pos, 6, ev.kind === 'repair' ? 0x8dff9a : 0xffe070);
         break;
+      case 'scrapGet':
+        for (let i = 0; i < 8; i++) fx.spawnSpark(ev.pos, 5, 0xffd060);
+        break;
       case 'mgHit': case 'mgImpact':
         for (let i = 0; i < 3; i++) fx.spawnSpark(ev.pos, 6);
         break;
@@ -316,6 +329,25 @@ export function createRenderer(canvas, world) {
       v.rotation.y += dt * 1.5;
     }
     for (const [id, v] of pickupViews) if (!seen.has(id)) { scene.remove(v); pickupViews.delete(id); }
+
+    // 스크랩
+    {
+      let k = 0;
+      const now = performance.now() / 1000;
+      for (const s of world.scraps) {
+        if (k >= CONFIG.scrap.maxOnField) break;
+        const big = Math.min(1.6, 0.75 + s.amount / 120);
+        tmpO.position.set(s.x, 0.8 + Math.sin(now * 3 + s.id) * 0.15, s.z);
+        tmpO.rotation.set(0, now * 2 + s.id, 0.5);
+        tmpO.scale.setScalar(s.pulled ? big * 0.8 : big);
+        tmpO.updateMatrix(); scrapInst.setMatrixAt(k, tmpO.matrix);
+        tmpO.position.y = 0; tmpO.rotation.set(0, 0, 0); tmpO.scale.set(1, s.pulled ? 0.3 : 1, 1);
+        tmpO.updateMatrix(); beamInst.setMatrixAt(k++, tmpO.matrix);
+      }
+      scrapInst.count = beamInst.count = k;
+      scrapInst.instanceMatrix.needsUpdate = beamInst.instanceMatrix.needsUpdate = true;
+      tmpO.rotation.set(0, 0, 0);
+    }
 
     // 벽 손상 색
     let wallDirty = false;
