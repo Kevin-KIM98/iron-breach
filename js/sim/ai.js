@@ -63,7 +63,7 @@ function aimPoint(e, p, lead, lastSeen) {
 }
 
 function fireAt(world, e, diff) {
-  const err = diff.aimErr * DEG;
+  const err = diff.aimErr * DEG * (e.def.aimErrMul || 1);
   e.ammo = 'AP';
   fireShell(world, e, (world.rng() * 2 - 1) * err, (world.rng() * 2 - 1) * err * 0.3);
   if (e.enemyType === 'main') {
@@ -76,8 +76,8 @@ function fireAt(world, e, diff) {
   }
 }
 
-// 발사 권한(동시 사격 제한)과 상관없이 쏘는 적: 대전차포 · 보스
-const freeFire = (e) => e.enemyType === 'atgun' || e.enemyType === 'boss';
+// 발사 권한(동시 사격 제한)과 상관없이 쏘는 적: 대전차포
+const freeFire = (e) => e.enemyType === 'atgun';
 
 // 보스 보조 포탑: 각자 조준해서 쏜다. 차체 정면 기준 ±arc 밖(뒤쪽)은 돌릴 수 없다
 function updateSubs(world, e, dt, diff, dist) {
@@ -99,7 +99,7 @@ function updateSubs(world, e, dt, diff, dist) {
     s.rel = approach(s.rel, want, S.turretRate * DEG * dt);
     const aligned = canAim && Math.abs(s.rel - want) < tol;
     if (world.state === 'playing' && ai.los && ai.react <= 0 && s.reload <= 0 && aligned && dist <= S.range) {
-      const err = diff.aimErr * DEG;
+      const err = diff.aimErr * DEG * (e.def.aimErrMul || 1);
       const dir = dirFromYawPitch(e.yaw + s.rel + (world.rng() * 2 - 1) * err, s.pitch + (world.rng() * 2 - 1) * err * 0.3);
       const pos = [mx + dir[0] * S.gunLength, S.y + dir[1] * S.gunLength, mz + dir[2] * S.gunLength];
       spawnShell(world, pos, dir, 'AP', e, S.damage);
@@ -113,12 +113,13 @@ export function updateEnemies(world, dt) {
   const p = world.player;
   const diff = difficulty(world.wave ? Math.max(1, world.wave.n) : 1);
   const g = CONFIG.world.gravity;
-  // 발사 권한: 시야에 들어온 적 중 maxShooters 대만. 이미 가진 적이 우선, 빈자리는 가까운 순
+  // 발사 권한: 시야에 들어온 적 중 maxShooters 대만. 보스가 항상 먼저, 그다음 이미 가진 적, 빈자리는 가까운 순
   const cand = world.enemies.filter((e) => e.alive && e.ai.los && !freeFire(e));
-  const keep = cand.filter((e) => e.ai.token).slice(0, CONFIG.ai.maxShooters);
-  const rest = cand.filter((e) => !keep.includes(e))
+  const bosses = cand.filter((e) => e.enemyType === 'boss');
+  const keep = cand.filter((e) => e.ai.token && !bosses.includes(e));
+  const rest = cand.filter((e) => !keep.includes(e) && !bosses.includes(e))
     .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
-  const shooters = [...keep, ...rest].slice(0, CONFIG.ai.maxShooters);
+  const shooters = [...bosses, ...keep, ...rest].slice(0, CONFIG.ai.maxShooters);
   for (const e of world.enemies) e.ai.token = shooters.includes(e);
   for (const e of world.enemies) {
     if (!e.alive) {

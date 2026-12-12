@@ -87,7 +87,8 @@ export const CONFIG = {
     atgun: { name: '대전차포', body: 'atgun', hp: 200, damage: 90, reload: 4.0, maxSpeed: 0, turnRate: 0, turretRate: 40,
       sight: 150, range: 150, scrap: 30, warn: 1.0 },
     boss: { name: '요새전차', body: 'boss', hp: 2500, damage: 120, reload: 3.0, maxSpeed: 4, turnRate: 14, turretRate: 28,
-      sight: 120, range: 70, scrap: 200 },
+      sight: 120, range: 70, scrap: 200,
+      aimErrMul: 1.5 },      // 조준 오차 배수 (보스 포탑 3개 모두) — 클수록 덜 맞는다. 난이도 조정: 처음 1.0
     drone: { name: '자폭 드론', hp: 40, damage: 60, speed: 20, splash: 4, splashMin: 0.6, trigger: 3, fuse: 0.5, cruiseY: 4.5, diveDist: 15, scrap: 5,
       hw: 0.6, hh: 0.3, hl: 0.6 },
   },
@@ -100,7 +101,7 @@ export const CONFIG = {
     closeDist: 9,                               // 벽에 가려 내가 안 보이면 여기까지 더 밀고 들어온다
     engine: { w: 3.2, h: 1.3, l: 1.4, y: 1.55, overlap: 0.15, mul: 2.0 },   // 뒤쪽 엔진 블록: 주포 직격 피해 ×2
     sub: {
-      damage: 40, reload: 2.5, turretRate: 70, range: 70,
+      damage: 30, reload: 3.0, turretRate: 70, range: 70,   // 난이도 조정: 처음 40 / 2.5초
       arc: 120,                                 // 차체 정면 기준 좌우로 돌 수 있는 각도 → 뒤쪽 120°는 못 쏜다
       y: 2.6, w: 1.5, h: 0.7, l: 1.7, gunLength: 2.4,
       mounts: [[-1.75, 3.2], [1.75, 3.2]],      // 차체 기준 [옆, 앞] 위치
@@ -132,6 +133,7 @@ export const CONFIG = {
     stuckCheck: 2.0, stuckMove: 1.0, reverseTime: 1.2,
     wreckMax: 10,           // 잔해 최대 개수 (넘으면 오래된 것부터 사라짐)
     maxShooters: 2,         // 동시에 나를 쏠 수 있는 적 전차 수 (가까운 순, 대전차포 제외) — 밸런스용
+                            // 보스도 한 자리를 차지한다(항상 우선) → 보스가 나를 보고 있으면 호위는 1대만 쏜다
   },
 
   // 난이도: 웨이브 1 → 15 로 선형 변화

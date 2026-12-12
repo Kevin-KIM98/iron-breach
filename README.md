@@ -51,7 +51,7 @@ GitHub Pages를 켜면(Settings → Pages → main 브랜치) 주소 하나로 P
 ```bash
 node test/sim.test.mjs
 ```
-시뮬레이션만 따로 돌려 완료 기준을 확인합니다 (현재 122개).
+시뮬레이션만 따로 돌려 완료 기준을 확인합니다 (현재 125개).
 
 화면 검수용 주소: `index.html?test&god#waves` — 시작 화면 없이 무적으로 바로 시작합니다.
 

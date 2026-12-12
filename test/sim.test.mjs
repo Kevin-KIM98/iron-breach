@@ -714,17 +714,53 @@ console.log('\n[M3 보스 「요새전차」]');
       for (const e of w.events) if (e.type === 'fire' && e.id === b.id) shots[e.sub ?? 'main'].push([t, e.damage]);
       w.events.length = 0;
     });
-    check('포탑 3개가 각자 쏜다 (주포 피해 120, 보조 포탑 피해 40)',
+    check('포탑 3개가 각자 쏜다 (주포 피해 120, 보조 포탑 피해 30)',
       shots.main.length >= 3 && shots[0].length >= 3 && shots[1].length >= 3
-      && shots.main.every(([, d]) => d === 120) && [...shots[0], ...shots[1]].every(([, d]) => d === 40),
+      && shots.main.every(([, d]) => d === 120) && [...shots[0], ...shots[1]].every(([, d]) => d === 30),
       `주포 ${shots.main.length}발, 보조 ${shots[0].length}/${shots[1].length}발`);
     const gap = shots.main[1][0] - shots.main[0][0];
     check('보스 주포 장전 3.0초', Math.abs(gap - B.reload) < 0.1, `${gap.toFixed(2)}`);
+    const subGap = shots[0][1][0] - shots[0][0][0];
+    check('보조 포탑 장전 3.0초', Math.abs(subGap - 3.0) < 0.1 && S.reload === 3.0, `${subGap.toFixed(2)}`);
     check('보스 포탄에 맞으면 내 체력이 실제로 준다 (무적 아닐 때)', (() => {
       const [w2] = bossArena(0, 30, Math.PI);
       run(w2, {}, 12);
       return w2.player.hp < w2.player.maxHp;
     })());
+  }
+  {
+    // 보스는 조준 오차가 일반 적보다 크다 (aimErrMul) — 주포가 너무 잘 맞던 것을 낮춤
+    const [w, b] = bossArena(0, 45, Math.PI);
+    w.godMode = true;
+    const base = difficulty(1).aimErr, mul = B.aimErrMul, tol = CONFIG.ai.aimTolerance + 0.2;
+    let maxDev = 0, n = 0;
+    runLog(w, {}, 75, () => {
+      for (const e of w.events) if (e.type === 'fire' && e.id === b.id && e.sub == null) {
+        const want = Math.atan2(w.player.x - e.pos[0], w.player.z - e.pos[2]);
+        const got = Math.atan2(e.dir[0], e.dir[2]);
+        maxDev = Math.max(maxDev, Math.abs(Math.atan2(Math.sin(got - want), Math.cos(got - want))) / DEG); n++;
+      }
+      w.events.length = 0;
+    });
+    check(`보스 조준 오차는 일반 적의 ${mul}배 (±${base}° → ±${base * mul}°)`, mul === 1.5 && n >= 20 && maxDev <= base * mul + tol && maxDev > base + tol, `${n}발, 최대 ${maxDev.toFixed(1)}°`);
+  }
+  {
+    // 보스도 「동시 사격 2대」에 들어간다 → 보스가 쏘는 동안 호위는 한 번에 1대만
+    const [w, b] = bossArena(0, 45, Math.PI);
+    w.godMode = true;
+    const escorts = [-30, -15, 15, 30].map(x => spawnEnemy(w, 'main', x, 45, Math.PI));
+    const recent = [];
+    let maxEscort = 0, bossFired = 0, escortFired = 0;
+    runLog(w, {}, 20, (t) => {
+      for (const e of w.events) if (e.type === 'fire' && !e.player) {
+        if (e.id === b.id) bossFired++; else { escortFired++; recent.push([t, e.id]); }
+      }
+      w.events.length = 0;
+      const ids = new Set(recent.filter(([tt]) => t - tt < CONFIG.enemies.main.reload * 0.9).map(([, id]) => id));
+      maxEscort = Math.max(maxEscort, ids.size);
+    });
+    check('보스가 나를 쏘는 동안 호위 전차는 한 번에 1대만 쏜다', bossFired >= 5 && escortFired >= 3 && maxEscort === 1, `보스 ${bossFired}발, 호위 ${escortFired}발, 동시 ${maxEscort}대`);
+    void escorts;
   }
   {
     // 바로 뒤에 붙으면 보조 포탑은 못 쏘고(뒤쪽 120° 사각), 주포탑만 쏜다
