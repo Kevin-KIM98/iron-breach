@@ -96,6 +96,8 @@ export function createRenderer(canvas, world) {
     if (!v) {
       const key = t.kind === 'player' ? 'player' : t.kind === 'target' ? 'target' : t.enemyType;
       v = makeVehicleMesh(t.cfg, PALETTE[key] || PALETTE.main, t.enemyType === 'atgun');
+      v.group.rotation.order = 'YXZ';          // 방향(Y)을 먼저 돌리고 그 위에서 앞뒤·좌우로 기울인다
+      v.tilt = { x: 0, z: 0, vx: 0, vz: 0 };
       scene.add(v.group);
       views.set(t.id, v);
       if (t.enemyType === 'atgun') {
@@ -187,6 +189,17 @@ export function createRenderer(canvas, world) {
     return { pos, dir };
   }
 
+  // 차체 흔들림: (ux, uz) = 차체 기준으로 힘이 들어온 쪽 → 그쪽이 들렸다가 돌아온다
+  function rock(id, wx, wz, amp) {
+    const v = views.get(id);
+    if (!v || v.dead) return;
+    const yaw = v.group.rotation.y;
+    const len = Math.hypot(wx, wz) || 1;
+    const ux = (wx * Math.cos(yaw) - wz * Math.sin(yaw)) / len, uz = (wx * Math.sin(yaw) + wz * Math.cos(yaw)) / len;
+    v.tilt.vx -= uz * amp;      // 앞에서 밀면 앞이 들린다
+    v.tilt.vz += ux * amp;      // 오른쪽에서 밀면 오른쪽이 들린다
+  }
+
   function kick(amp) { shake = CONFIG.feel.shakeDuration; shakeAmp = Math.max(amp, shake > 0 ? shakeAmp : 0); }
 
   // ── 이벤트 → 연출 ──
@@ -198,17 +211,25 @@ export function createRenderer(canvas, world) {
         flash.position.set(...ev.pos); flash.visible = true; flashT = 0.08;
         flashLight.position.set(...ev.pos); flashLight.intensity = ev.player ? 60 : 30;
         if (ev.player) kick(CONFIG.feel.shakeFire);
+        rock(ev.id, ev.dir[0], ev.dir[2], CONFIG.feel.hullKick * (ev.sub != null ? 0.3 : 1));
         for (let i = 0; i < (ev.player ? 10 : 6); i++) fx.spawnFire(ev.pos, ev.dir, 6 + Math.random() * 10, 0.18, 0.5);
         for (let i = 0; i < (ev.player ? 10 : 5); i++) fx.spawnSmoke(ev.pos, [ev.dir[0] * 4, 1, ev.dir[2] * 4], 0.9, 2.2, 0xb8ad9c);
         if (ev.player) for (let i = 0; i < 5; i++) fx.spawnSmoke([p.x + (Math.random() - 0.5) * 4, 0.3, p.z + (Math.random() - 0.5) * 4], [0, 0.6, 0], 1.0, 1.6, 0xc9b28a);
         break;
       }
-      case 'hit':
-        if (ev.byPlayer) kick(ev.engine ? CONFIG.feel.shakeHit * 1.8 : CONFIG.feel.shakeHit);
+      case 'hit': {
+        if (ev.byPlayer) kick(ev.engine || ev.crit ? CONFIG.feel.shakeHit * 1.8 : CONFIG.feel.shakeHit);
+        const hv = views.get(ev.id);
+        if (hv) rock(ev.id, ev.pos[0] - hv.group.position.x, ev.pos[2] - hv.group.position.z, CONFIG.feel.hullHitKick);
         if (ev.engine) for (let i = 0; i < 16; i++) fx.spawnFire(ev.pos, null, 9, 0.5, 1.2);
         for (let i = 0; i < 22; i++) fx.spawnSpark(ev.pos, 14);
         for (let i = 0; i < 7; i++) fx.spawnFire(ev.pos, null, 4, 0.25, 0.9);
         for (let i = 0; i < 5; i++) fx.spawnSmoke(ev.pos, [0, 2, 0], 1, 2.5, 0x5a5450);
+        break;
+      }
+      case 'crit':
+        for (let i = 0; i < 14; i++) fx.spawnFire(ev.pos, null, 8, 0.45, 1.0);
+        for (let i = 0; i < 10; i++) fx.spawnSmoke(ev.pos, [0, 3, 0], 1.6, 2.6, 0x1f1c1a);
         break;
       case 'playerHit': kick(0.45); break;
       case 'ricochet':
@@ -286,6 +307,18 @@ export function createRenderer(canvas, world) {
       const v = viewFor(t);
       v.group.position.set(t.x, 0, t.z);
       v.group.rotation.y = t.yaw;
+      {
+        // 스프링: 기울기가 0으로 돌아오며 잦아든다
+        const F = CONFIG.feel, tl = v.tilt, h = Math.min(dt, 0.033);
+        tl.vx += (-F.hullSpring * tl.x - F.hullDamp * tl.vx) * h; tl.x = clamp(tl.x + tl.vx * h, -F.hullKickMax, F.hullKickMax);
+        tl.vz += (-F.hullSpring * tl.z - F.hullDamp * tl.vz) * h; tl.z = clamp(tl.z + tl.vz * h, -F.hullKickMax, F.hullKickMax);
+        v.group.rotation.x = tl.x; v.group.rotation.z = tl.z;
+      }
+      if (t.alive && t.engineDmg > 0 && Math.random() < dt * 14) {
+        // 엔진 손상: 차체 뒤에서 검은 연기
+        const back = t.cfg.hull.l / 2 - 0.4;
+        fx.spawnSmoke([t.x - Math.sin(t.yaw) * back, t.cfg.hull.y + 0.6, t.z - Math.cos(t.yaw) * back], [0, 2.5, 0], 1.3, 1.6, 0x1f1c1a);
+      }
       v.turret.rotation.y = t.turretYaw - t.yaw;
       v.gunPivot.rotation.x = -t.gunPitch;
       v.barrel.position.z = v.barrelZ - (t.recoil || 0) * CONFIG.feel.recoil;

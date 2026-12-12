@@ -52,6 +52,7 @@ export function createUI(world, handlers = {}) {
     el.floaters.appendChild(d);
     floaters.push({ d, pos: [pos[0], pos[1] + 1.2, pos[2]], t: 0, life: 1.1, dx: (Math.random() - 0.5) * 30 });
     if (floaters.length > 24) floaters.shift().d.remove();
+    return d;
   }
   function toast(text, time = 1.6) { el.toast.textContent = text; el.toast.classList.add('show'); toastT = time; }
   function banner(big, small = '') {
@@ -152,7 +153,13 @@ export function createUI(world, handlers = {}) {
     switch (ev.type) {
       case 'hit':
         if (!ev.byPlayer) break;
-        if (ev.engine) floater(ev.pos, `엔진! -${ev.dmg}`, 'f-engine');
+        if (ev.crit) {
+          const d = floater(ev.pos, `치명타! -${ev.dmg}`, 'f-engine');
+          const sm = document.createElement('small');
+          sm.textContent = `엔진 손상 · ${CONFIG.crit.duration}초간 느려짐`;
+          d.appendChild(sm);
+        }
+        else if (ev.engine) floater(ev.pos, `엔진! -${ev.dmg}`, 'f-engine');
         else floater(ev.pos, ev.part === 'drone' ? `-${ev.dmg}` : `-${ev.dmg} ${FACE[ev.face]}`, ev.face === 'rear' ? 'f-crit' : 'f-dmg');
         break;
       case 'ricochet': if (ev.byPlayer) floater(ev.pos, '도탄!', 'f-ric'); else floater([p.x, 2.5, p.z], '도탄!', 'f-ric f-small'); break;

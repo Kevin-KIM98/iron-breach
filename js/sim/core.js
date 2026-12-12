@@ -27,7 +27,7 @@ export function makeTank(kind, team, cfg, x, z, yaw, extra = {}) {
     x, z, yaw, speed: 0,
     turretYaw: yaw, gunPitch: 0, desiredPitch: 0, outOfRange: false,
     hp, maxHp: hp, alive: true,
-    reload: 0, recoil: 0, odo: 0,
+    reload: 0, recoil: 0, odo: 0, engineDmg: 0,
     ammo: 'AP', heAmmo: CONFIG.ammo.HE.start,
     mgHeat: 0, mgCool: 0, mgLock: 0,
     respawn: 0, wreckAge: 0, pop: { y: 0, vy: 0, rot: 0 },
@@ -143,7 +143,8 @@ export function castRay(world, origin, dir, maxDist, ignoreId, ignoreTeam) {
 export function moveTank(world, t, fwd, turn, dt) {
   const c = t.cfg;
   fwd = clamp(fwd || 0, -1, 1); turn = clamp(turn || 0, -1, 1);
-  const target = fwd > 0 ? fwd * c.maxSpeed : fwd * c.reverseSpeed;
+  const slow = t.engineDmg > 0 ? CONFIG.crit.slow : 1;       // 엔진 손상(치명타) 중에는 느려진다
+  const target = (fwd > 0 ? fwd * c.maxSpeed : fwd * c.reverseSpeed) * slow;
   const braking = target === 0 || (t.speed !== 0 && Math.sign(target) !== Math.sign(t.speed));
   t.speed = approach(t.speed, target, (braking ? c.brake : c.accel) * dt);
   t.yaw += turn * c.turnRate * DEG * dt;
@@ -212,8 +213,13 @@ export function shellHit(world, s, hit) {
     } else {
       const engine = hit.part === 'engine';                 // 보스 엔진: 맞은 면과 상관없이 ×2
       const dmg = Math.round(s.damage * (engine ? tk.cfg.engine.mul : arm.mul));
-      emit(world, { type: 'hit', pos, id: tk.id, dmg, face: arm.face, angle: arm.angle, part: hit.part, ammo: s.ammo, byPlayer, engine });
+      const crit = rollCrit(world, tk, arm.face, dmg);
+      emit(world, { type: 'hit', pos, id: tk.id, dmg, face: arm.face, angle: arm.angle, part: hit.part, ammo: s.ammo, byPlayer, engine, crit });
       applyDamage(world, tk, dmg, s.owner, pos);
+      if (crit) {
+        tk.engineDmg = CONFIG.crit.duration;
+        emit(world, { type: 'crit', id: tk.id, pos, time: CONFIG.crit.duration });
+      }
     }
     if (byPlayer) world.hitstop = CONFIG.feel.hitstop;
   } else if (hit.kind === 'drone') {
@@ -230,6 +236,12 @@ export function shellHit(world, s, hit) {
     emit(world, { type: 'impact', pos, kind: hit.kind });
   }
   if (ammo.splash > 0) explode(world, pos, ammo.splash, s.damage * 0.5, s.team, s.owner, direct, hit.obj);
+}
+
+// 치명타 판정: 움직이는 적 전차의 후면에 직격했고, 그 한 발로 죽지 않을 때만 주사위를 굴린다
+function rollCrit(world, tk, face, dmg) {
+  if (face !== 'rear' || !tk.def || tk.cfg.engine || !(tk.cfg.maxSpeed > 0) || dmg >= tk.hp) return false;
+  return world.rng() < CONFIG.crit.chance;
 }
 
 // 범위 피해. team 과 다른 편만 맞는다

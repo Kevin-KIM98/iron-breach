@@ -132,6 +132,7 @@ export function updateEnemies(world, dt) {
     const ai = e.ai, def = e.def;
     e.reload = Math.max(0, e.reload - dt);
     e.recoil = Math.max(0, e.recoil - dt * 2.5);
+    e.engineDmg = Math.max(0, e.engineDmg - dt);
     const dist = Math.hypot(p.x - e.x, p.z - e.z);
 
     // 시야 확인 (주기적으로)

@@ -50,6 +50,10 @@ export const CONFIG = {
   // 맞은 면에 따른 피해 배수와 도탄 각도
   armor: { front: 0.7, side: 1.0, rear: 1.5, top: 1.0, ricochetAngle: 70 },
 
+  // 치명타: 적 전차의 후면에 맞히면 chance 확률로 엔진 손상 → duration 초 동안 최고 속도 × slow
+  // (대전차포·보스는 제외 — 보스는 엔진 블록 2배 피해 약점이 따로 있다)
+  crit: { chance: 0.15, slow: 0.5, duration: 5 },
+
   mg: { rate: 10, damage: 4, speed: 400, spreadDeg: 0.8, heatPerShot: 0.055, coolPerSec: 0.35, lockTime: 2.0, life: 1.0,
     convergeDeg: 3 },   // 포탑이 이 각도 안으로 맞으면 기관총을 조준점으로 모아 쏜다
 
@@ -64,6 +68,10 @@ export const CONFIG = {
     hitstop: 0.05,
     shakeFire: 0.35, shakeHit: 0.25, shakeDuration: 0.15,
     recoil: 0.45,
+    // 차체 흔들림(화면 전용): 쏘면 포 반대쪽으로 살짝 들렸다가 돌아온다. 맞아도 흔들린다
+    hullKick: 1.1, hullHitKick: 0.8,     // 발사 / 피격 때 주는 회전 속도 (rad/s)
+    hullSpring: 90, hullDamp: 9,         // 되돌아오는 힘 / 흔들림 줄어드는 정도
+    hullKickMax: 0.14,                   // 최대 기울기 (rad)
   },
 
   camera: {

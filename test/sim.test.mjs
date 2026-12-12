@@ -8,7 +8,7 @@ import {
 } from '../js/sim/world.js';
 import { difficulty, spawnEnemy, spawnDrone } from '../js/sim/ai.js';
 import { composeWave, waveCount, startWave, fieldCount, isBossWave, escortCount } from '../js/sim/waves.js';
-import { aimTurretAt, damageDrone, dropScrap, tankBoxes, engineBox } from '../js/sim/core.js';
+import { aimTurretAt, damageDrone, dropScrap, tankBoxes, engineBox, spawnShell, moveTank } from '../js/sim/core.js';
 import { buy, shopItem, upgradeCost, canShop, swapTank, tankList } from '../js/sim/shop.js';
 
 const DT = 1 / CONFIG.sim.hz;
@@ -852,6 +852,99 @@ console.log('\n[M3 보스 「요새전차」]');
     w.events = [];
     run(w, {}, DT);
     check('웨이브 15의 보스가 살아 있으면 끝나지 않고, 격파하면 승리한다', !!boss && before === 'playing' && w.state === 'won' && w.events.some(e => e.type === 'gameOver' && e.won), `${before} → ${w.state}`);
+  }
+}
+
+console.log('\n[M4 치명타 · 엔진 손상]');
+{
+  const C = CONFIG.crit;
+  // 적 한 대를 세워 두고, 지정한 면 바로 앞에서 내 철갑탄을 한 발 맞힌다. roll = 주사위 값(0~1) 고정
+  const shotAt = (type, face, roll, opt = {}) => {
+    const w = arena(); w.godMode = true;
+    const e = spawnEnemy(w, type, 0, 40, 0);
+    e.def = { ...e.def, sight: 0 };
+    if (opt.hp) e.hp = opt.hp;
+    if (roll != null) w.rng = () => roll;
+    const h = e.cfg.hull, x = opt.x ?? 0, y = opt.y ?? 1.0;
+    const from = { rear: [[x, y, 40 - h.l / 2 - 2], [0, 0, 1]], front: [[x, y, 40 + h.l / 2 + 2], [0, 0, -1]], side: [[-(h.w / 2 + 2), y, 40], [1, 0, 0]] }[face];
+    w.events = [];
+    spawnShell(w, from[0], from[1], 'AP', w.player, 70);
+    stepWorld(w, {}, DT);
+    return { w, e, hit: w.events.find(v => v.type === 'hit' && v.id === e.id), crit: w.events.find(v => v.type === 'crit') };
+  };
+  {
+    const a = shotAt('heavy', 'rear', 0.10);
+    check('후면 명중 + 주사위 15% 안 → 치명타(엔진 손상 5초)', a.hit && a.hit.face === 'rear' && a.hit.crit === true && !!a.crit && a.crit.id === a.e.id && a.e.engineDmg === C.duration && C.duration === 5 && C.chance === 0.15,
+      `face ${a.hit && a.hit.face}, engineDmg ${a.e.engineDmg}`);
+    const b = shotAt('heavy', 'rear', 0.20);
+    check('후면 명중이어도 주사위가 15% 밖이면 치명타 없음', b.hit && b.hit.face === 'rear' && !b.hit.crit && !b.crit && b.e.engineDmg === 0);
+    check('치명타는 피해량을 바꾸지 않는다 (후면 1.5배 = 105 그대로)', a.hit.dmg === 105 && b.hit.dmg === 105, `${a.hit.dmg}, ${b.hit.dmg}`);
+  }
+  {
+    const f = shotAt('heavy', 'front', 0), s = shotAt('heavy', 'side', 0);
+    check('정면·측면 명중은 치명타가 나지 않는다', f.hit && f.hit.face === 'front' && !f.crit && s.hit && s.hit.face === 'side' && !s.crit && f.e.engineDmg === 0 && s.e.engineDmg === 0,
+      `정면 ${f.hit && f.hit.face}, 측면 ${s.hit && s.hit.face}`);
+  }
+  {
+    const boss = shotAt('boss', 'rear', 0, { x: CONFIG.bossBody.hull.w / 2 - 0.4, y: 0.6 });
+    const gun = shotAt('atgun', 'rear', 0);
+    check('보스와 대전차포는 치명타가 나지 않는다', boss.hit && boss.hit.face === 'rear' && !boss.crit && boss.e.engineDmg === 0 && gun.hit && !gun.crit && gun.e.engineDmg === 0,
+      `보스 ${boss.hit && boss.hit.face}, 대전차포 ${gun.hit && gun.hit.face}`);
+    const dead = shotAt('scout', 'rear', 0, { hp: 50 });
+    check('그 한 발로 격파되면 치명타 표시를 하지 않는다', !dead.e.alive && !dead.crit && !dead.hit.crit);
+  }
+  {
+    // 내가 후면에 맞아도 느려지지 않는다
+    const w = arena();
+    w.player.x = 0; w.player.z = 0; w.player.yaw = 0; w.player.turretYaw = 0;
+    const e = spawnEnemy(w, 'main', 0, -60, 0);
+    w.rng = () => 0; w.events = [];
+    spawnShell(w, [0, 1.0, -(w.player.cfg.hull.l / 2 + 2)], [0, 0, 1], 'AP', e, 45);
+    stepWorld(w, {}, DT);
+    const ph = w.events.find(v => v.type === 'hit' && v.id === w.player.id);
+    check('내 탱크는 후면에 맞아도 엔진 손상이 없다', ph && ph.face === 'rear' && !ph.crit && w.player.engineDmg === 0 && !w.events.some(v => v.type === 'crit'), `${ph && ph.face}`);
+  }
+  {
+    // 엔진 손상 중 최고 속도 50%
+    const w = arena();
+    const e = spawnEnemy(w, 'main', 0, 0, 0);
+    w.player.x = 80; w.player.z = 80;
+    e.engineDmg = C.duration;
+    for (let i = 0; i < 300; i++) moveTank(w, e, 1, 0, DT);
+    const slowSp = e.speed;
+    e.engineDmg = 0;
+    for (let i = 0; i < 300; i++) moveTank(w, e, 1, 0, DT);
+    check('엔진 손상 중에는 최고 속도가 50% (주력 전차 10 → 5 m/s)', Math.abs(slowSp - 5) < 1e-6 && Math.abs(e.speed - 10) < 1e-6 && C.slow === 0.5, `${slowSp} → ${e.speed}`);
+  }
+  {
+    // 5초 뒤 회복
+    const a = shotAt('heavy', 'rear', 0);
+    a.w.rng = () => 0.5;
+    run(a.w, {}, C.duration - 0.2);
+    const mid = a.e.engineDmg;
+    run(a.w, {}, 0.4);
+    check('엔진 손상은 5초 뒤 풀린다', mid > 0 && a.e.engineDmg === 0, `4.8초 ${mid.toFixed(2)}, 5.2초 ${a.e.engineDmg}`);
+    // 손상 중 다시 치명타 → 시간이 다시 5초로
+    const b = shotAt('heavy', 'rear', 0);
+    run(b.w, {}, 3);
+    spawnShell(b.w, [b.e.x - Math.sin(b.e.yaw) * (b.e.cfg.hull.l / 2 + 2), 1.0, b.e.z - Math.cos(b.e.yaw) * (b.e.cfg.hull.l / 2 + 2)], [Math.sin(b.e.yaw), 0, Math.cos(b.e.yaw)], 'AP', b.w.player, 70);
+    stepWorld(b.w, {}, DT);
+    check('손상 중에 다시 치명타가 나면 5초가 새로 시작된다', Math.abs(b.e.engineDmg - C.duration) < 0.05, `${b.e.engineDmg}`);
+  }
+  {
+    // 실제 주사위로 2000발: 15% 근처
+    const w = arena(); w.godMode = true;
+    const e = spawnEnemy(w, 'heavy', 0, 40, 0);
+    e.def = { ...e.def, sight: 0 }; e.cfg = { ...e.cfg, turnRate: 0 };
+    let crits = 0;
+    const N = 2000;
+    for (let i = 0; i < N; i++) {
+      e.hp = e.maxHp; e.x = 0; e.z = 40; e.yaw = 0; e.speed = 0; w.events = [];
+      spawnShell(w, [0, 1.0, 40 - e.cfg.hull.l / 2 - 2], [0, 0, 1], 'AP', w.player, 70);
+      stepWorld(w, {}, DT);
+      if (w.events.some(v => v.type === 'crit')) crits++;
+    }
+    check('후면 2000발 중 치명타 비율이 15% 근처 (12~18%)', crits / N > 0.12 && crits / N < 0.18, `${(crits / N * 100).toFixed(1)}%`);
   }
 }
 

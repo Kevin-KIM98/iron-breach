@@ -234,4 +234,5 @@ body.touch.break #toast { top: 222px; font-size: 15px; }
 body.touch #bossBar { top: 104px; width: 220px; font-size: 12px; }
 body.touch #bossBar .bb { height: 10px; }
 .f-engine { color: #ff7a2a; font-size: 30px !important; }
+.f-engine small { display: block; font-size: 14px; color: #ffe6b0; text-align: center; }
 body.touch.boss #toast { top: 154px; font-size: 15px; }   /* 폰: 보스 체력 막대 아래로 */
