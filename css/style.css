@@ -237,3 +237,9 @@ body.touch #bossBar .bb { height: 10px; }
 .f-engine { color: #ff7a2a; font-size: 30px !important; }
 .f-engine small { display: block; font-size: 14px; color: #ffe6b0; text-align: center; }
 body.touch.boss #toast { top: 154px; font-size: 15px; }   /* 폰: 보스 체력 막대 아래로 */
+
+/* ?fps — 성능 표시 줄 (평소에는 안 보인다) */
+#fps { position: fixed; left: 50%; bottom: 6px; transform: translateX(-50%); display: none; padding: 3px 10px; border-radius: 8px; background: rgba(0,0,0,.55); color: #cfe8b0; font: 600 12px/1.4 ui-monospace, Menlo, Consolas, monospace; white-space: nowrap; pointer-events: none; z-index: 40; }
+#fps.show { display: block; }
+#fps.warn { color: #ffb060; }
+body.touch #fps { font-size: 10px; bottom: 4px; }

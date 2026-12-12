@@ -13,6 +13,7 @@ import { buy, shopItem, upgradeCost, canShop, swapTank, tankList } from '../js/s
 import { cuesFor, distGain, CUES } from '../js/sfxmap.js';
 import { RECIPES } from '../js/audio.js';
 import { readFileSync, existsSync } from 'node:fs';
+import { createFpsMeter, fpsLine } from '../js/fpsmeter.js';
 import * as THREE from '../vendor/three/three.module.js';
 import { makeVehicleMesh, addBossParts, makeDroneMesh } from '../js/models.js';
 import { enemyCfg } from '../js/sim/core.js';
@@ -1088,6 +1089,25 @@ console.log('\n[M4 탱크 모델 — 생김새와 판정이 어긋나지 않는�
   // 최악 장면(웨이브 15 보스: 적 16 + 내 탱크) 을 전부 가장 무거운 모델로 쳐도 삼각형 상한의 일부
   const worst = Math.max(...list.map(([, cfg, style, boss]) => { const v = makeVehicleMesh(cfg, col, style); if (boss) addBossParts(v, cfg, col); return tris(v.group); }));
   check('탱크 17대가 모두 가장 무거운 모델이어도 삼각형 상한의 1/4 이하', worst * 17 <= CONFIG.perf.maxTriangles / 4, `${worst * 17}`);
+}
+
+console.log('\n[M4 성능 표시 (?fps)]');
+{
+  const P = CONFIG.perf;
+  const m = createFpsMeter(P.fpsInterval);
+  let out = null, calls = 0;
+  for (let i = 0; i < 60 && !out; i++) { out = m.tick(1 / 60); calls++; }
+  check(`1/60초씩 넣으면 ${P.fpsInterval}초 뒤에 FPS 60 을 알려 준다`, out && out.fps === 60 && out.worstMs === 17 && Math.abs(calls - P.fpsInterval * 60) <= 1, `${JSON.stringify(out)} ${calls}`);
+  let slow = null;
+  for (let i = 0; i < 100 && !slow; i++) slow = m.tick(i === 3 ? 0.2 : 1 / 30);
+  check('끊긴 프레임이 있으면 가장 느린 프레임(ms)에 잡힌다', slow && slow.worstMs === 200 && slow.fps < 30, JSON.stringify(slow));
+  const okLine = fpsLine({ fps: 58, worstMs: 20 }, { calls: 120, triangles: 80000, particles: 50 }, P);
+  check('상한 안이면 경고 없음, 줄에 FPS·그리기·삼각형·파티클이 다 나온다', !okLine.warn && /FPS 58/.test(okLine.text) && /그리기 120/.test(okLine.text) && /삼각형 80,000/.test(okLine.text) && /파티클 50/.test(okLine.text), okLine.text);
+  check('FPS 가 낮거나 상한(그리기·삼각형·파티클)을 넘으면 경고',
+    fpsLine({ fps: P.fpsWarn - 1, worstMs: 40 }, { calls: 1, triangles: 1, particles: 1 }, P).warn
+    && fpsLine({ fps: 60, worstMs: 17 }, { calls: P.maxCalls + 1, triangles: 1, particles: 1 }, P).warn
+    && fpsLine({ fps: 60, worstMs: 17 }, { calls: 1, triangles: P.maxTriangles + 1, particles: 1 }, P).warn
+    && fpsLine({ fps: 60, worstMs: 17 }, { calls: 1, triangles: 1, particles: P.maxParticles + 1 }, P).warn);
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);

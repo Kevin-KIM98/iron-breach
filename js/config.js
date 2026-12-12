@@ -102,7 +102,8 @@ export const CONFIG = {
     minPitch: -25, maxPitch: 35,
   },
 
-  perf: { maxParticles: 300, trackMarks: 200, maxTracers: 60, maxCalls: 250, maxTriangles: 400000, tankTriangles: 6000, modelOverhang: 0.4 },
+  perf: { maxParticles: 300, trackMarks: 200, maxTracers: 60, maxCalls: 250, maxTriangles: 400000, tankTriangles: 6000, modelOverhang: 0.4,
+    fpsInterval: 0.5, fpsWarn: 30 },   // ?fps 표시: 0.5초마다 갱신, 30 아래면 주황색
 
   // ── M2: 적 ─────────────────────────────────────────────
   // body = 차체 크기를 빌려 올 탱크 종류 (atgun 은 아래 atgunBody)

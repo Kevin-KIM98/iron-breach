@@ -7,6 +7,7 @@ import { createInput, IS_TOUCH } from './input.js';
 import { createUI } from './ui.js';
 import { canShop, buy, swapTank } from './sim/shop.js';
 import { createAudio } from './audio.js';
+import { createFpsMeter, fpsLine } from './fpsmeter.js';
 
 const params = new URLSearchParams(location.search);
 const TEST = params.has('test');
@@ -143,7 +144,8 @@ let endTimer = -1;
 const castBack = (origin, dir, len) => castRay(world, origin, dir, len, world.player.id);
 
 function frame(now) {
-  const dt = Math.min(0.1, (now - last) / 1000);
+  const rawDt = (now - last) / 1000;
+  const dt = Math.min(0.1, rawDt);
   last = now;
   const inp = testInput ? { ...blankInput(), ...testInput, locked: true } : input.poll();
   if (inp.shop && started) { if (shopOpen) closeShop(); else openShop(); }
@@ -211,6 +213,10 @@ function frame(now) {
   ui.update(dt, R.camera, aimYaw, pred, aimDist, sight);
 
   stats.frames++;
+  if (fpsEl) {
+    const m = fpsMeter.tick(rawDt);
+    if (m) { const l = fpsLine(m, window.__IB.info(), CONFIG.perf); stats.fps = m.fps; fpsEl.textContent = l.text; fpsEl.classList.toggle('warn', l.warn); }
+  }
   requestAnimationFrame(frame);
 }
 
@@ -218,7 +224,11 @@ function blankInput() {
   return { dx: 0, dy: 0, wheel: 0, left: false, right: false, forward: 0, turn: 0, mg: false, freeLook: false, ammoSelect: null, help: false, nextWave: false, shop: false, esc: false, mute: false };
 }
 
-const stats = { frames: 0 };
+const stats = { frames: 0, fps: null };
+// 주소에 ?fps 를 붙이면 화면 아래에 프레임 수·그리기 호출·삼각형·파티클 수를 보여 준다 (폰 성능 확인용)
+const fpsEl = params.has('fps') ? $('fps') : null;
+const fpsMeter = createFpsMeter(CONFIG.perf.fpsInterval);
+if (fpsEl) fpsEl.classList.add('show');
 window.__IB = {
   world, R, stats, audio,
   setInput(v) { testInput = v; },
