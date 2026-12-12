@@ -47,7 +47,7 @@
       <g id="iconTurret"><rect x="-8" y="-8" width="16" height="16" rx="3"/><rect x="-2" y="-34" width="4" height="27"/></g>
     </svg>
     <div class="info">
-      <div class="name">중형전차 「스틸혼」 <span id="speed">0 km/h</span></div>
+      <div class="name"><b id="tankName">중형전차 「스틸혼」</b> <span id="speed">0 km/h</span></div>
       <div class="bar"><div id="hpFill"></div><span id="hpText">500 / 500</span></div>
     </div>
   </div>
@@ -92,6 +92,8 @@
     </div>
     <div class="shopBody">
       <div id="shopItems" class="shopGrid"></div>
+      <h3 class="shopSub">탱크 바꿔 타기 <small>업그레이드는 그대로 · 체력 비율 유지</small></h3>
+      <div id="shopTanks" class="shopGrid"></div>
     </div>
     <div class="shopFoot">
       <button id="shopClose" class="sec">닫고 전장으로</button>
@@ -124,6 +126,7 @@
     <p class="tip">정면 0.7배 · 측면 1.0배 · <b>후면 1.5배</b> 피해. 너무 비스듬히 맞으면 <b>도탄</b>.<br>
       조준 원: <span class="g">초록 관통</span> · <span class="y">노랑 도탄 위험</span> · <span class="r">빨강 사거리 밖</span><br>
       <span class="r">빨간 조준선</span>이 보이면 1초 뒤 대전차포가 쏩니다. 피하세요.</p>
+    <div id="startTanks" class="shopGrid"></div>
     <button id="startWaves" class="big">웨이브 서바이벌 시작</button>
     <button id="startRange" class="sec">사격장 연습</button>
     <p id="err"></p>

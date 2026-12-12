@@ -1,7 +1,7 @@
 // 화면 위 표시 (HTML) — 시뮬레이션 상태를 읽어 갱신만 한다
 import * as THREE from '../vendor/three/three.module.js';
 import { CONFIG } from './config.js';
-import { shopItems, playerCfg, canShop } from './sim/shop.js';
+import { shopItems, playerCfg, canShop, tankList } from './sim/shop.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -15,6 +15,7 @@ export function createUI(world, handlers = {}) {
     floaters: $('floaters'), bars: $('bars'), toast: $('toast'), radar: $('radar'),
     mode: $('modeText'), scrap: $('scrap'), breakBtns: $('breakBtns'), banner: $('waveBanner'),
     shop: $('shop'), shopItems: $('shopItems'), shopScrap: $('shopScrap'), shopTimer: $('shopTimer'), shopMsg: $('shopMsg'),
+    shopTanks: $('shopTanks'), startTanks: $('startTanks'), tankName: $('tankName'),
     hitDirs: $('hitDirs'), dmgFlash: $('dmgFlash'),
     tAmmo: $('tAmmo'), tFireRing: document.querySelector('#tFire circle'), tMgFill: document.querySelector('#tMg i'),
   };
@@ -51,7 +52,7 @@ export function createUI(world, handlers = {}) {
     floaters.push({ d, pos: [pos[0], pos[1] + 1.2, pos[2]], t: 0, life: 1.1, dx: (Math.random() - 0.5) * 30 });
     if (floaters.length > 24) floaters.shift().d.remove();
   }
-  function toast(text) { el.toast.textContent = text; el.toast.classList.add('show'); toastT = 1.6; }
+  function toast(text, time = 1.6) { el.toast.textContent = text; el.toast.classList.add('show'); toastT = time; }
   function banner(big, small = '') {
     el.banner.innerHTML = '';
     el.banner.append(big);
@@ -71,6 +72,37 @@ export function createUI(world, handlers = {}) {
     el.shopItems.appendChild(b);
     cards.set(it.key, { b, name: b.querySelector('.t span'), pips: b.querySelector('.pips'), fx: b.querySelector('.fx'), price: b.querySelector('.price') });
   }
+  // 탱크 카드 (정비소와 시작 화면에 같은 것을 한 벌씩)
+  const tankCards = [];
+  const tankLabel = (t) => `${t.cls} 「${t.name}」`;
+  function buildTankCards(host) {
+    if (!host || !world.wave) return;
+    for (const t of tankList(world)) {
+      const b = document.createElement('button');
+      b.className = 'card tank';
+      b.innerHTML = '<div class="t"><span></span></div><div class="fx"></div><div class="price"></div>';
+      b.addEventListener('click', () => handlers.onSwap && handlers.onSwap(t.key));
+      host.appendChild(b);
+      tankCards.push({ key: t.key, b, name: b.querySelector('.t span'), fx: b.querySelector('.fx'), price: b.querySelector('.price') });
+    }
+  }
+  buildTankCards(el.shopTanks);
+  if (world.unlocked.length > 1) buildTankCards(el.startTanks);   // 시작 화면: 해금한 탱크가 있을 때만 고르기
+  function refreshTanks() {
+    const list = tankList(world);
+    for (const c of tankCards) {
+      const t = list.find((x) => x.key === c.key);
+      setText(c.name, tankLabel(t));
+      setText(c.fx, `체력 ${t.cfg.hp} · 피해 ${Math.round(t.cfg.damage)}\n장전 ${t.cfg.reload.toFixed(1)}초 · 속도 ${f1(t.cfg.maxSpeed)} m/s`);
+      setText(c.price, t.current ? '✔ 타는 중' : t.unlocked ? '바꿔 타기' : `🔒 웨이브 ${t.unlockWave} 클리어 시 해금`);
+      c.b.classList.toggle('cur', t.current);
+      c.b.classList.toggle('lock', !t.unlocked);
+      c.b.classList.toggle('off', !t.unlocked);
+    }
+    const cur = list.find((x) => x.current);
+    if (cur) setText(el.tankName, tankLabel(cur));
+  }
+
   const WHY = { closed: '전투 중에는 살 수 없습니다', max: '이미 최대 단계입니다', used: '수리는 웨이브당 1회입니다', full: '체력이 이미 가득합니다' };
   const f1 = (v) => (Math.round(v * 10) / 10).toString();
   function effectText(it) {
@@ -100,6 +132,7 @@ export function createUI(world, handlers = {}) {
       c.b.classList.toggle('done', done);
     }
     setText(el.shopScrap, `스크랩 ${world.scrap}`);
+    refreshTanks();
     const w = world.wave;
     setText(el.shopTimer, w ? `남은 정비 시간 ${Math.ceil(w.timer)}초 (여기서는 멈춤)` : '');
   }
@@ -138,6 +171,20 @@ export function createUI(world, handlers = {}) {
       case 'shopDenied': {
         const need = shopItems(world).find((i) => i.key === ev.key);
         shopMsg(ev.why === 'scrap' ? `스크랩이 ${need.cost - world.scrap} 모자랍니다` : WHY[ev.why] || '살 수 없습니다', 'bad');
+        break;
+      }
+      case 'tankSwap': {
+        const t = CONFIG.tanks[ev.tank];
+        shopMsg(`${t.cls} 「${t.name}」 탑승`, 'good');
+        refreshShop();
+        break;
+      }
+      case 'swapDenied':
+        shopMsg(ev.why === 'locked' ? `웨이브 ${CONFIG.unlocks[ev.tank]} 클리어 시 해금됩니다` : ev.why === 'same' ? '지금 타고 있는 탱크입니다' : '정비 시간에만 바꿔 탈 수 있습니다', ev.why === 'same' ? 'good' : 'bad');
+        break;
+      case 'unlock': {
+        const t = CONFIG.tanks[ev.tank];
+        toast(`🔓 ${t.cls} 「${t.name}」 해금! 정비소에서 바꿔 탈 수 있습니다`, 5);
         break;
       }
       case 'scrapGet': floater(ev.pos, `+${ev.amount} 스크랩`, 'f-scrap'); break;
@@ -202,7 +249,9 @@ export function createUI(world, handlers = {}) {
       if (w.phase === 'break') el.mode.textContent = w.n === 0 ? `첫 웨이브까지 ${Math.ceil(w.timer)}초` : `정비 시간 ${Math.ceil(w.timer)}초 · 다음 웨이브 ${w.n + 1}`;
       else el.mode.textContent = `웨이브 ${w.n} / ${CONFIG.waves.max} · 남은 적 ${left}`;
       el.scrap.textContent = `스크랩 ${world.scrap}`;
-      el.breakBtns.classList.toggle('show', canShop(world) && !shopOpen);
+      const brk = canShop(world) && !shopOpen;
+      el.breakBtns.classList.toggle('show', brk);
+      document.body.classList.toggle('break', brk);
     } else {
       el.mode.textContent = 'M1 사격장';
     }
@@ -308,5 +357,6 @@ export function createUI(world, handlers = {}) {
     c.restore();
   }
 
+  refreshTanks();
   return { onEvent, update, toast, setShop };
 }

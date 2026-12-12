@@ -5,7 +5,7 @@ import { createWorld, stepWorld, castRay, predictImpact } from './sim/world.js';
 import { createRenderer } from './render.js';
 import { createInput, IS_TOUCH } from './input.js';
 import { createUI } from './ui.js';
-import { canShop, buy } from './sim/shop.js';
+import { canShop, buy, swapTank } from './sim/shop.js';
 
 const params = new URLSearchParams(location.search);
 const TEST = params.has('test');
@@ -13,11 +13,24 @@ const MODE = location.hash === '#range' ? 'range' : 'waves';
 const $ = (id) => document.getElementById(id);
 const overlay = $('overlay'), result = $('result');
 
+// 해금한 탱크와 마지막에 탄 탱크는 이 기기에 저장해 다음 판에도 고를 수 있게 한다
+const SAVE_KEY = 'ironbreach.save.v1';
+function loadSave() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}');
+    return { unlocked: Array.isArray(s.unlocked) ? s.unlocked.filter((k) => typeof k === 'string') : [], tank: typeof s.tank === 'string' ? s.tank : 'medium' };
+  } catch (e) { return { unlocked: [], tank: 'medium' }; }
+}
+function storeSave() {
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify({ unlocked: world.unlocked, tank: world.tankKey })); } catch (e) { /* 저장 불가(사생활 보호 모드 등) — 무시 */ }
+}
+
 let world, R, ui, input;
 try {
-  world = createWorld({ mode: MODE, seed: (Date.now() % 100000) + 1 });
+  const save = TEST && !params.has('save') ? { unlocked: [], tank: 'medium' } : loadSave();
+  world = createWorld({ mode: MODE, seed: (Date.now() % 100000) + 1, unlocked: save.unlocked, tank: save.tank });
   R = createRenderer($('game'), world);
-  ui = createUI(world, { onBuy: (key) => buy(world, key) });
+  ui = createUI(world, { onBuy: (key) => buy(world, key), onSwap: (key) => swapTank(world, key) });
 } catch (e) {
   $('err').textContent = '3D 화면을 시작하지 못했습니다: ' + e.message;
   throw e;
@@ -32,7 +45,7 @@ if (MODE === 'range') { $('startWaves').className = 'sec'; $('startRange').class
 const go = (mode) => { location.hash = mode; location.reload(); };
 
 input = createInput(R.renderer.domElement, (active) => {
-  if (active) { started = true; overlay.classList.remove('show'); }
+  if (active) { started = true; document.body.classList.add('started'); overlay.classList.remove('show'); }
   else if (!TEST && world.state === 'playing' && !shopOpen) {
     overlay.classList.add('show');
     startBtn.textContent = '계속하기';
@@ -165,6 +178,7 @@ function frame(now) {
   for (const ev of world.events) {
     R.onEvent(ev); ui.onEvent(ev);
     if (ev.type === 'gameOver') endTimer = ev.won ? 2.5 : 2.0;
+    if (ev.type === 'unlock' || ev.type === 'tankSwap') storeSave();
   }
   world.events.length = 0;
   if (endTimer > 0) { endTimer -= dt; if (endTimer <= 0) showResult(world.state === 'won'); }

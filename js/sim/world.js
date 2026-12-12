@@ -14,10 +14,13 @@ import { newUpgrades, playerCfg } from './shop.js';
 export { turretPivot, gunDir, muzzlePos, tankBoxes, castSegment, castRay, fireShell, applyDamage, makeTank };
 
 // mode: 'range' (M1 사격장) | 'waves' (폐허의 교차로 웨이브 서바이벌)
-export function createWorld({ mode = 'range', seed = 7 } = {}) {
+// unlocked: 이전 판에서 해금해 둔 탱크 키 배열, tank: 타고 시작할 탱크 (해금된 것만)
+export function createWorld({ mode = 'range', seed = 7, unlocked = [], tank = 'medium' } = {}) {
   const L = mode === 'waves' ? crossroadsLayout() : rangeLayout();
   const s = L.playerStart;
-  const tankKey = 'medium', upgrades = newUpgrades();
+  const owned = ['medium', ...unlocked.filter((k) => k !== 'medium' && CONFIG.tanks[k])];
+  const tankKey = mode === 'waves' && owned.includes(tank) ? tank : 'medium';
+  const upgrades = newUpgrades();
   const player = makeTank('player', 'player', playerCfg(tankKey, upgrades), s.x, s.z, s.yaw);
   const world = {
     mode, half: L.half, time: 0, hitstop: 0, state: 'playing', rng: makeRng(seed), godMode: false,
@@ -27,7 +30,7 @@ export function createWorld({ mode = 'range', seed = 7 } = {}) {
     shells: [], tracers: [], events: [],
     stats: { shots: 0, hits: 0, damage: 0, kills: 0, ricochets: 0, taken: 0 },
     scrap: 0, scraps: [], wave: null,
-    tankKey, upgrades, unlocked: ['medium'],
+    tankKey, upgrades, unlocked: [...new Set(owned)],
   };
   if (mode === 'range') {
     const T = (x, dist, yawDeg, extra) =>

@@ -9,7 +9,7 @@ import {
 import { difficulty, spawnEnemy, spawnDrone } from '../js/sim/ai.js';
 import { composeWave, waveCount, startWave, fieldCount } from '../js/sim/waves.js';
 import { aimTurretAt, damageDrone, dropScrap } from '../js/sim/core.js';
-import { buy, shopItem, upgradeCost, canShop } from '../js/sim/shop.js';
+import { buy, shopItem, upgradeCost, canShop, swapTank, tankList } from '../js/sim/shop.js';
 
 const DT = 1 / CONFIG.sim.hz;
 let pass = 0, fail = 0;
@@ -592,6 +592,80 @@ console.log('\n[M3 정비소]');
       w.wave.timer === t0 && w.wave.phase === 'break' && Math.hypot(p.x - x0, p.z - z0) < 0.01 && w.stats.shots === 0, `${w.wave.timer}`);
     run(w, {}, 1);
     check('정비소를 닫으면 남은 정비 시간이 다시 흐른다', Math.abs(w.wave.timer - (t0 - 1)) < 0.02);
+  }
+}
+
+console.log('\n[M3 탱크 해금]');
+{
+  // 웨이브 n 을 방금 클리어한 정비 시간
+  const cleared = (n, opts = {}) => {
+    const w = createWorld({ mode: 'waves', ...opts });
+    w.walls = []; w.rocks = []; w.crates = [];
+    w.wave.n = n - 1; startWave(w); w.wave.queue = []; w.enemies = []; w.drones = [];
+    w.events = [];
+    run(w, {}, DT);
+    return w;
+  };
+  const w4 = cleared(4);
+  check('웨이브 4 클리어까지는 스틸혼만 탈 수 있다', w4.unlocked.length === 1 && w4.unlocked[0] === 'medium');
+  const r0 = swapTank(w4, 'light');
+  check('해금 전에는 바꿔 탈 수 없다', !r0.ok && r0.why === 'locked' && w4.tankKey === 'medium' && w4.player.cfg.name === '스틸혼');
+
+  const w5 = cleared(5);
+  check('웨이브 5를 클리어하면 경전차 「바이퍼」가 해금된다',
+    w5.unlocked.includes('light') && !w5.unlocked.includes('heavy') && w5.events.some(e => e.type === 'unlock' && e.tank === 'light'));
+  const w10 = cleared(10);
+  check('웨이브 10을 클리어하면 중전차 「모놀리스」가 해금된다',
+    w10.unlocked.includes('heavy') && w10.unlocked.includes('light') && w10.events.some(e => e.type === 'unlock' && e.tank === 'heavy'));
+
+  {
+    const w = cleared(5), p = w.player, L = CONFIG.tanks.light;
+    const r = swapTank(w, 'light');
+    check('정비소에서 바이퍼로 바꿔 타면 능력치가 바뀐다 (체력 320 · 피해 45 · 장전 1.2 · 속도 17 · 포탑 90)',
+      r.ok && w.tankKey === 'light' && p.maxHp === 320 && p.hp === 320 && p.cfg.damage === L.damage && p.cfg.reload === L.reload
+      && p.cfg.maxSpeed === L.maxSpeed && p.cfg.turretRate === L.turretRate && w.events.some(e => e.type === 'tankSwap'), `hp ${p.maxHp}`);
+    w.wave.timer = 999; p.x = 0; p.z = -60; p.yaw = 0;
+    run(w, { forward: 1 }, 5);
+    check('바이퍼는 실제로 17 m/s 로 달린다', Math.abs(p.speed - 17) < 0.01, `${p.speed}`);
+  }
+  {
+    const w = cleared(10), p = w.player;
+    w.scrap = 99999;
+    buy(w, 'armor'); buy(w, 'armor'); buy(w, 'gun'); buy(w, 'loader'); buy(w, 'engine');
+    const he = p.heAmmo;
+    p.hp = Math.round(p.maxHp / 2);       // 600 중 300
+    swapTank(w, 'heavy');
+    const H = CONFIG.tanks.heavy;
+    check('바꿔 타도 업그레이드 단계가 유지된다 (모놀리스 체력 850 × 1.2 = 1020, 피해 115 × 1.1)',
+      w.upgrades.armor === 2 && p.maxHp === 1020 && Math.abs(p.cfg.damage - H.damage * 1.1) < 1e-9
+      && Math.abs(p.cfg.reload - H.reload * 0.92) < 1e-9 && Math.abs(p.cfg.maxSpeed - H.maxSpeed * 1.07) < 1e-9, `max ${p.maxHp}, dmg ${p.cfg.damage}`);
+    check('바꿔 탈 때 체력 비율이 유지된다 (50% → 50%), 고폭탄 수도 그대로', p.hp === 510 && p.heAmmo === he, `hp ${p.hp}`);
+    swapTank(w, 'medium');
+    check('다시 스틸혼으로 돌아올 수 있다 (업그레이드 그대로)', w.tankKey === 'medium' && p.maxHp === 600 && p.hp === 300);
+    const list = tankList(w);
+    check('탱크 목록: 3종, 지금 타는 탱크 표시', list.length === 3 && list.filter(t => t.current).length === 1 && list.every(t => t.unlocked));
+    startWave(w);
+    const r = swapTank(w, 'light');
+    check('전투 중에는 바꿔 탈 수 없다', !r.ok && r.why === 'closed' && w.tankKey === 'medium');
+  }
+  {
+    // 모놀리스 실사격: 측면 115
+    const w = cleared(10), p = w.player;
+    swapTank(w, 'heavy');
+    w.wave = null; p.x = 0; p.z = 0; p.yaw = 0; p.turretYaw = 0;
+    const e = spawnEnemy(w, 'heavy', 0, 40, Math.PI / 2);
+    e.cfg = { ...e.cfg, maxSpeed: 0, turnRate: 0 }; e.def = { ...e.def, sight: 0 };
+    const aim = [0, e.cfg.hull.y, 40];
+    run(w, { aimPoint: aim }, 1.5); w.events = [];
+    run(w, { aimPoint: aim, fire: true }, DT); run(w, { aimPoint: aim }, 1);
+    const h = w.events.find(ev => ev.type === 'hit' && ev.byPlayer);
+    check('모놀리스의 포는 실제로 115 피해를 준다 (측면)', h && h.dmg === 115, `${h && h.dmg}`);
+  }
+  {
+    const w = createWorld({ mode: 'waves', unlocked: ['light', '없는탱크'], tank: 'light' });
+    check('저장된 해금 기록이 있으면 처음부터 그 탱크로 시작할 수 있다', w.tankKey === 'light' && w.player.maxHp === 320 && w.unlocked.length === 2);
+    const w2 = createWorld({ mode: 'waves', tank: 'heavy' });
+    check('해금하지 않은 탱크로는 시작할 수 없다', w2.tankKey === 'medium' && w2.player.maxHp === 500);
   }
 }
 

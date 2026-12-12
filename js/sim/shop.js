@@ -1,6 +1,7 @@
 // 정비소: 업그레이드 · 수리 · 고폭탄 구매 (웨이브 사이 정비 시간에만)
 import { CONFIG } from '../config.js';
-import { emit } from './core.js';
+import { emit, resolveTankCollisions } from './core.js';
+import { DEG, clamp } from './math.js';
 
 export const UPGRADE_KEYS = ['armor', 'loader', 'gun', 'engine'];
 export const ITEM_KEYS = [...UPGRADE_KEYS, 'repair', 'he'];
@@ -88,5 +89,54 @@ export function buy(world, key) {
     p.heAmmo += CONFIG.shop.he.amount;
   }
   emit(world, { type: 'bought', key, cost: it.cost, level: world.upgrades[key] ?? 0 });
+  return { ok: true, why: null };
+}
+
+// ── 탱크 해금 · 바꿔 타기 ──
+export const TANK_KEYS = Object.keys(CONFIG.tanks);
+
+// 웨이브 n 을 클리어했을 때 새로 풀리는 탱크를 해금한다. 반환: 새로 해금된 탱크 키 배열
+export function unlockForWave(world, n) {
+  const fresh = [];
+  for (const [key, wave] of Object.entries(CONFIG.unlocks)) {
+    if (n >= wave && !world.unlocked.includes(key)) {
+      world.unlocked.push(key); fresh.push(key);
+      emit(world, { type: 'unlock', tank: key });
+    }
+  }
+  return fresh;
+}
+
+// 탱크 목록: { key, cls, name, unlocked, current, unlockWave, cfg(업그레이드 반영 능력치) }
+export function tankList(world) {
+  return TANK_KEYS.map((key) => ({
+    key, cls: CONFIG.tanks[key].cls, name: CONFIG.tanks[key].name,
+    unlocked: world.unlocked.includes(key), current: world.tankKey === key,
+    unlockWave: CONFIG.unlocks[key] || 0,
+    cfg: playerCfg(key, world.upgrades),
+  }));
+}
+
+// 바꿔 타기 (정비 시간에만, 무료). 업그레이드 단계·고폭탄 수는 그대로, 체력은 비율을 유지한다
+export function swapTank(world, key) {
+  let why = null;
+  if (!CONFIG.tanks[key]) why = 'unknown';
+  else if (!canShop(world)) why = 'closed';
+  else if (!world.unlocked.includes(key)) why = 'locked';
+  else if (world.tankKey === key) why = 'same';
+  if (why) {
+    emit(world, { type: 'swapDenied', tank: key, why });
+    return { ok: false, why };
+  }
+  const p = world.player;
+  const ratio = p.hp / p.maxHp;
+  world.tankKey = key;
+  applyLoadout(world);
+  p.hp = Math.max(1, Math.round(p.maxHp * ratio));
+  p.speed = 0;
+  p.reload = Math.min(p.reload, p.cfg.reload);
+  p.gunPitch = clamp(p.gunPitch, p.cfg.gunMinPitch * DEG, p.cfg.gunMaxPitch * DEG);
+  resolveTankCollisions(world, p);
+  emit(world, { type: 'tankSwap', tank: key });
   return { ok: true, why: null };
 }

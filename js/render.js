@@ -247,6 +247,18 @@ export function createRenderer(canvas, world) {
       case 'pickup':
         for (let i = 0; i < 14; i++) fx.spawnSpark(ev.pos, 6, ev.kind === 'repair' ? 0x8dff9a : 0xffe070);
         break;
+      case 'tankSwap': {
+        // 내 탱크 모양을 새 탱크로 다시 만든다 (다음 sync 에서 생성)
+        const v = views.get(p.id);
+        if (v) {
+          scene.remove(v.group);
+          v.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+          v.mat.dispose();
+          views.delete(p.id);
+        }
+        for (let i = 0; i < 10; i++) fx.spawnSmoke([p.x, 1, p.z], [0, 1.5, 0], 1.6, 1.4, 0xcdb68e);
+        break;
+      }
       case 'scrapGet':
         for (let i = 0; i < 8; i++) fx.spawnSpark(ev.pos, 5, 0xffd060);
         break;

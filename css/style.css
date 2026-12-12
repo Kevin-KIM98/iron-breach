@@ -69,7 +69,7 @@ kbd { display: inline-block; min-width: 1.6em; padding: 1px 5px; margin-right: 3
 #bars .tb i { display: block; height: 100%; background: #ff6a4a; }
 #bars .lbl { position: absolute; transform: translate(-50%, -100%); font-size: 11px; opacity: .8; text-shadow: 0 1px 2px #000; white-space: nowrap; }
 
-#toast { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); font-weight: 700; font-size: 18px; text-shadow: 0 2px 3px #000; opacity: 0; transition: opacity .25s; }
+#toast { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); white-space: nowrap; font-weight: 700; font-size: 18px; text-shadow: 0 2px 3px #000; opacity: 0; transition: opacity .25s; }
 #toast.show { opacity: 1; }
 
 /* 시작 화면 */
@@ -205,3 +205,22 @@ body.shop #touch { display: none !important; }
   .shopFoot { padding: 8px 10px; }
   .shopFoot button { min-height: 46px; margin-top: 0 !important; }
 }
+
+/* 탱크 고르기 (정비소 · 시작 화면) */
+#tankBox .name b { font-weight: 400; }
+.shopSub { margin: 12px 2px 6px; font-size: 13px; color: #ffcf6a; }
+.shopSub small { margin-left: 6px; font-weight: 400; color: #f3ead7; opacity: .6; }
+.card.tank { min-height: 70px; }
+.card.tank.cur { border-color: #8dff9a; background: rgba(141,255,154,.12); }
+.card.tank.cur .price { color: #8dff9a; }
+.card.tank.lock .price { color: #f3ead7; opacity: .7; }
+#startTanks { margin: 4px 0 12px; }
+#startTanks:empty, body.started #startTanks { display: none; }
+#startTanks .card { min-height: 62px; padding: 6px 10px; }
+#startTanks .card .t { font-size: 13px; }
+#startTanks .card .fx { font-size: 11.5px; }
+#startTanks .card .price { font-size: 12px; }
+@media (max-height: 520px) { #startTanks .card .fx { display: none; } #startTanks .card { min-height: 48px; } #startTanks { margin: 2px 0 6px; } }
+#overlay, #result { z-index: 6; }
+/* 폰: 정비 시간에는 위쪽에 버튼이 있으니 알림 글자를 그 아래로 */
+body.touch.break #toast { top: 222px; font-size: 15px; }

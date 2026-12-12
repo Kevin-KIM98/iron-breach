@@ -4,6 +4,7 @@ import { worldToLocal } from './math.js';
 import { emit } from './core.js';
 import { spawnEnemy, spawnDrone } from './ai.js';
 import { newId } from './map.js';
+import { unlockForWave } from './shop.js';
 
 export function initWaves(world) {
   world.wave = { n: 0, phase: 'break', timer: CONFIG.waves.firstDelay, queue: [], spawnT: 0, takenAtStart: 0, total: 0, repairs: 0 };
@@ -98,6 +99,7 @@ function waveCleared(world) {
   const noDamage = world.stats.taken === w.takenAtStart;
   if (noDamage) world.scrap += CONFIG.waves.noWreckBonus;
   emit(world, { type: 'waveClear', n: w.n, noDamage });
+  unlockForWave(world, w.n);
   if (w.n >= CONFIG.waves.max) {
     world.state = 'won';
     emit(world, { type: 'gameOver', won: true });
