@@ -147,6 +147,7 @@ export function createInput(canvas, onActiveChange) {
       nextWave: pressed.has('Enter') || pressed.has('NumpadEnter') || nextWaveTap,
       shop: pressed.has('KeyB'),
       esc: pressed.has('Escape'),
+      mute: pressed.has('KeyM'),
       touch: IS_TOUCH,
     };
     dx = dy = wheel = 0;

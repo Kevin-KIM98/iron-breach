@@ -74,6 +74,19 @@ export const CONFIG = {
     hullKickMax: 0.14,                   // 최대 기울기 (rad)
   },
 
+  // ── M4: 소리 (크기는 0~1) ──
+  audio: {
+    master: 0.8,
+    refDist: 30, hearDist: 170,      // 이 거리에서 소리 크기 절반 / 이 거리 밖은 안 들림
+    feedbackMin: 0.45,               // 내가 맞힌 소리·격파 소리는 멀어도 최소 이만큼
+    minVol: 0.02,                    // 이보다 작으면 아예 내지 않는다
+    panWidth: 0.8,                   // 좌우로 갈라 들리는 정도 (0 = 가운데만)
+    maxVoices: 22,                   // 동시에 나는 효과음 수 (폰 성능 보호)
+    engineVol: 0.15, trackVol: 0.05, droneVol: 0.2,
+    enginePitch: { light: 1.25, medium: 1.0, heavy: 0.8 },   // 탱크별 엔진 음높이
+    vibrate: { fire: 25, hit: 45 },  // 폰 진동 길이(ms) — 안드로이드만 지원
+  },
+
   camera: {
     fov: 65, sightFov: 18,
     dist: 13, minDist: 7, maxDist: 20, height: 2.6,

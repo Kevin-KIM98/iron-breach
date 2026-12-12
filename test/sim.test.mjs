@@ -10,6 +10,8 @@ import { difficulty, spawnEnemy, spawnDrone } from '../js/sim/ai.js';
 import { composeWave, waveCount, startWave, fieldCount, isBossWave, escortCount } from '../js/sim/waves.js';
 import { aimTurretAt, damageDrone, dropScrap, tankBoxes, engineBox, spawnShell, moveTank } from '../js/sim/core.js';
 import { buy, shopItem, upgradeCost, canShop, swapTank, tankList } from '../js/sim/shop.js';
+import { cuesFor, distGain, CUES } from '../js/sfxmap.js';
+import { RECIPES } from '../js/audio.js';
 
 const DT = 1 / CONFIG.sim.hz;
 let pass = 0, fail = 0;
@@ -945,6 +947,65 @@ console.log('\n[M4 치명타 · 엔진 손상]');
       if (w.events.some(v => v.type === 'crit')) crits++;
     }
     check('후면 2000발 중 치명타 비율이 15% 근처 (12~18%)', crits / N > 0.12 && crits / N < 0.18, `${(crits / N * 100).toFixed(1)}%`);
+  }
+}
+
+console.log('\n[M4 사운드 — 사건 → 효과음 대응]');
+{
+  const A = CONFIG.audio;
+  const L = { x: 0, z: 0, yaw: 0, playerId: 1 };       // 내 탱크 (0,0), 카메라는 +z 를 본다
+  const one = (ev) => cuesFor(ev, L)[0] || null;
+  const name = (ev) => { const c = one(ev); return c ? c.cue : null; };
+  check('효과음 설계도가 대응표의 모든 이름을 만들 수 있다', CUES.every(c => typeof RECIPES[c] === 'function') && CUES.length >= 30, CUES.filter(c => typeof RECIPES[c] !== 'function').join(','));
+  {
+    const mine = one({ type: 'fire', player: true, pos: [0, 2, 3] });
+    const near = one({ type: 'fire', player: false, pos: [0, 2, 20] }), far = one({ type: 'fire', player: false, pos: [0, 2, 120] });
+    check('내 주포 = 가장 큰 소리, 적 포성은 멀수록 작다', mine.cue === 'fire' && mine.vol === 1 && near.cue === 'fireFar' && near.vol > far.vol && far.vol > 0, `${near.vol.toFixed(2)} > ${far.vol.toFixed(2)}`);
+    check('들리는 거리(170m) 밖의 포성은 나지 않는다', cuesFor({ type: 'fire', player: false, pos: [0, 2, A.hearDist + 5] }, L).length === 0 && distGain(A.refDist) === 0.5);
+    check('보스 보조 포탑은 작은 포성', name({ type: 'fire', player: false, sub: 0, pos: [0, 2, 20] }) === 'fireSmall');
+  }
+  {
+    const r = one({ type: 'explosion', pos: [-40, 1, 40] }), l = one({ type: 'explosion', pos: [40, 1, 40] }), c = one({ type: 'explosion', pos: [0, 1, 40] });
+    check('화면 오른쪽에서 난 소리는 오른쪽, 왼쪽은 왼쪽에서 들린다', r.pan > 0.3 && l.pan < -0.3 && Math.abs(c.pan) < 1e-9, `${r.pan.toFixed(2)} / ${l.pan.toFixed(2)}`);
+    const back = cuesFor({ type: 'explosion', pos: [-40, 1, 40] }, { ...L, yaw: Math.PI })[0];
+    check('카메라를 뒤로 돌리면 좌우가 바뀐다', back.pan < -0.3, `${back.pan.toFixed(2)}`);
+  }
+  {
+    const hitFar = one({ type: 'hit', byPlayer: true, id: 9, pos: [0, 1, 150] });
+    const eng = one({ type: 'hit', byPlayer: true, id: 9, engine: true, pos: [0, 1, 30] });
+    check('내가 맞힌 금속음은 멀어도 들린다 (최소 크기 보장)', hitFar.cue === 'clang' && hitFar.vol >= A.feedbackMin && eng.cue === 'clangBig', `${hitFar.vol}`);
+    check('도탄·치명타는 각자 다른 소리', name({ type: 'ricochet', byPlayer: true, pos: [0, 1, 30] }) === 'ricochet' && name({ type: 'crit', id: 9, pos: [0, 1, 30] }) === 'crit');
+    const weak = one({ type: 'playerHit', dmg: 20 }), strong = one({ type: 'playerHit', dmg: 120 });
+    check('피격음은 피해가 클수록 크다', weak.cue === 'hurt' && strong.vol > weak.vol && strong.vol <= 1, `${weak.vol.toFixed(2)} → ${strong.vol.toFixed(2)}`);
+    check('같은 사건에 소리가 겹치지 않는다 (내가 맞은 hit · 드론 자폭은 다른 사건이 소리를 낸다)',
+      cuesFor({ type: 'hit', byPlayer: false, id: 1, pos: [0, 1, 0] }, L).length === 0 && cuesFor({ type: 'droneBoom', pos: [0, 1, 3] }, L).length === 0);
+  }
+  {
+    check('웨이브 시작 나팔 / 보스 웨이브 경보 / 클리어 / 승패', name({ type: 'waveStart', n: 3 }) === 'horn' && name({ type: 'waveStart', n: 5, boss: true }) === 'alarm'
+      && name({ type: 'waveClear' }) === 'clear' && name({ type: 'gameOver', won: true }) === 'win' && name({ type: 'gameOver', won: false }) === 'lose');
+    check('정비소: 구매·거절·바꿔 타기·해금, 전투: 스크랩·보급·경고', name({ type: 'bought' }) === 'buy' && name({ type: 'shopDenied' }) === 'deny' && name({ type: 'tankSwap' }) === 'swap'
+      && name({ type: 'unlock' }) === 'unlock' && name({ type: 'scrapGet', pos: [0, 0, 0] }) === 'coin' && name({ type: 'pickup', pos: [0, 0, 0] }) === 'pickup'
+      && name({ type: 'atWarn' }) === 'warn' && name({ type: 'droneArm', pos: [0, 2, 3] }) === 'arm' && name({ type: 'swapDenied', why: 'same' }) === null);
+    check('격파: 일반 폭발 / 보스는 큰 연쇄 폭발', name({ type: 'destroyed', id: 9, enemyType: 'main', pos: [0, 1, 40] }) === 'destroyed' && name({ type: 'destroyed', id: 9, enemyType: 'boss', pos: [0, 1, 40] }) === 'bossDown');
+  }
+  {
+    // 실제 한 판에서 나오는 모든 사건이 아는 효과음으로만 바뀐다
+    const w = createWorld({ mode: 'waves' });
+    w.godMode = true; w.wave.n = 4; w.wave.timer = 0;
+    const used = new Set(), bad = [];
+    runLog(w, () => {
+      const p = w.player; let best = null, bd = 1e9;
+      for (const e of w.enemies) if (e.alive) { const d = Math.hypot(e.x - p.x, e.z - p.z); if (d < bd) { bd = d; best = [e.x, 1.0, e.z]; } }
+      return { aimPoint: best, fire: !!best, mg: true, forward: 1, nextWave: true };
+    }, 90, () => {
+      const ear = { x: w.player.x, z: w.player.z, yaw: w.player.turretYaw, playerId: w.player.id };
+      for (const ev of w.events) for (const c of cuesFor(ev, ear)) {
+        used.add(c.cue);
+        if (!CUES.includes(c.cue) || !(c.vol > 0 && c.vol <= 1) || !(Math.abs(c.pan) <= 1)) bad.push(`${ev.type}→${c.cue} ${c.vol}`);
+      }
+      w.events.length = 0;
+    });
+    check('실제 전투 90초: 모든 사건이 아는 효과음·정상 크기로 바뀐다', bad.length === 0 && used.has('fire') && used.has('alarm') && used.has('mg') && used.size >= 8, `${[...used].join(',')} ${bad.slice(0, 3).join(' | ')}`);
   }
 }
 

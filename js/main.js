@@ -6,6 +6,7 @@ import { createRenderer } from './render.js';
 import { createInput, IS_TOUCH } from './input.js';
 import { createUI } from './ui.js';
 import { canShop, buy, swapTank } from './sim/shop.js';
+import { createAudio } from './audio.js';
 
 const params = new URLSearchParams(location.search);
 const TEST = params.has('test');
@@ -23,6 +24,21 @@ function loadSave() {
 }
 function storeSave() {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify({ unlocked: world.unlocked, tank: world.tankKey })); } catch (e) { /* 저장 불가(사생활 보호 모드 등) — 무시 */ }
+}
+
+// 소리: 켬/끔은 이 기기에 저장한다. 브라우저 규칙상 첫 터치·클릭·키 입력 뒤에야 소리가 난다
+const MUTE_KEY = 'ironbreach.mute';
+let muted = false;
+try { muted = localStorage.getItem(MUTE_KEY) === '1'; } catch (e) { /* 저장 불가 — 무시 */ }
+const audio = createAudio({ muted });
+for (const type of ['pointerdown', 'keydown', 'touchend']) addEventListener(type, () => audio.unlock(), { passive: true });
+function setMuted(m) {
+  muted = m;
+  audio.setMuted(m);
+  try { localStorage.setItem(MUTE_KEY, m ? '1' : '0'); } catch (e) { /* 무시 */ }
+  $('soundBtn').textContent = m ? '🔇 소리 꺼짐 — 눌러서 켜기' : '🔊 소리 켜짐 — 눌러서 끄기';
+  $('tMute').textContent = m ? '🔇' : '🔊';
+  $('tMute').classList.toggle('on', m);
 }
 
 let world, R, ui, input;
@@ -55,6 +71,9 @@ startBtn.addEventListener('click', () => input.requestLock());
 otherBtn.addEventListener('click', () => go(MODE === 'waves' ? 'range' : 'waves'));
 R.renderer.domElement.addEventListener('click', () => { if (!input.locked && !TEST && !IS_TOUCH && world.state === 'playing' && started) input.requestLock(); });
 $('nextWave').addEventListener('click', () => { pendingNext = true; });
+setMuted(muted);
+$('soundBtn').addEventListener('click', () => setMuted(!muted));
+$('tMute').addEventListener('pointerdown', (e) => { e.preventDefault(); setMuted(!muted); });
 
 // ── 정비소: 열어 둔 동안은 게임이 멈춘다 (조작 없음 · 정비 시간 멈춤) ──
 function openShop() {
@@ -143,6 +162,7 @@ function frame(now) {
   if (inp.ammoSelect) pendingAmmo = inp.ammoSelect === 'toggle' ? (world.player.ammo === 'AP' ? 'HE' : 'AP') : inp.ammoSelect;
   if (inp.nextWave) pendingNext = true;
   if (inp.help && !IS_TOUCH) input.release();
+  if (inp.mute) { setMuted(!muted); ui.toast(muted ? '🔇 소리 끔 (M)' : '🔊 소리 켬 (M)'); }
 
   const nowSight = !!(inp.right && active && world.player.alive);
   if (nowSight !== sight) { sight = nowSight; R.setSightMode(sight); }
@@ -175,14 +195,16 @@ function frame(now) {
     }
   }
 
+  const ear = { x: world.player.x, z: world.player.z, yaw: aimYaw, playerId: world.player.id };
   for (const ev of world.events) {
-    R.onEvent(ev); ui.onEvent(ev);
+    R.onEvent(ev); ui.onEvent(ev); audio.onEvent(ev, ear);
     if (ev.type === 'gameOver') endTimer = ev.won ? 2.5 : 2.0;
     if (ev.type === 'unlock' || ev.type === 'tankSwap') storeSave();
   }
   world.events.length = 0;
   if (endTimer > 0) { endTimer -= dt; if (endTimer <= 0) showResult(world.state === 'won'); }
 
+  audio.update(world, (inp.locked || TEST) && !shopOpen, !!inp.forward);
   R.sync(dt);
   R.render();
   const pred = world.player.alive ? predictImpact(world, world.player) : null;
@@ -193,12 +215,12 @@ function frame(now) {
 }
 
 function blankInput() {
-  return { dx: 0, dy: 0, wheel: 0, left: false, right: false, forward: 0, turn: 0, mg: false, freeLook: false, ammoSelect: null, help: false, nextWave: false, shop: false, esc: false };
+  return { dx: 0, dy: 0, wheel: 0, left: false, right: false, forward: 0, turn: 0, mg: false, freeLook: false, ammoSelect: null, help: false, nextWave: false, shop: false, esc: false, mute: false };
 }
 
 const stats = { frames: 0 };
 window.__IB = {
-  world, R, stats,
+  world, R, stats, audio,
   setInput(v) { testInput = v; },
   openShop, closeShop,
   get shopOpen() { return shopOpen; },
