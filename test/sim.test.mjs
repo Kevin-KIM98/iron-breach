@@ -13,6 +13,9 @@ import { buy, shopItem, upgradeCost, canShop, swapTank, tankList } from '../js/s
 import { cuesFor, distGain, CUES } from '../js/sfxmap.js';
 import { RECIPES } from '../js/audio.js';
 import { readFileSync, existsSync } from 'node:fs';
+import * as THREE from '../vendor/three/three.module.js';
+import { makeVehicleMesh, addBossParts, makeDroneMesh } from '../js/models.js';
+import { enemyCfg } from '../js/sim/core.js';
 
 const DT = 1 / CONFIG.sim.hz;
 let pass = 0, fail = 0;
@@ -1035,6 +1038,56 @@ console.log('\n[M4 텍스처 파일]');
       ok && sz && sz[0] === sz[1] && pow2(sz[0]) && sz[0] <= 1024 && L.tile > 0 && typeof L.color === 'number', `${sz}`);
   }
   check('텍스처 전체 용량 600KB 이하 (폰에서 빨리 받게)', total > 0 && total <= 600 * 1024, `${Math.round(total / 1024)}KB`);
+}
+
+console.log('\n[M4 탱크 모델 — 생김새와 판정이 어긋나지 않는다]');
+{
+  // 모델은 화면 전용이지만 three.js 도형 계산은 브라우저 없이도 돈다 → 크기·삼각형 수를 숫자로 확인
+  const tris = (o) => { let n = 0; o.traverse((c) => { if (c.isMesh) n += (c.geometry.index ? c.geometry.index.count : c.geometry.attributes.position.count) / 3; }); return n; };
+  const meshes = (o) => { let n = 0; o.traverse((c) => { if (c.isMesh) n++; }); return n; };
+  const box = (objs) => { const b = new THREE.Box3(); objs.forEach((o) => b.expandByObject(o)); return b; };
+  const col = [0x667744, 0x333322];
+  const list = [
+    ...Object.keys(CONFIG.tanks).map((k) => ['내 ' + CONFIG.tanks[k].cls, CONFIG.tanks[k], k, false]),
+    ...['scout', 'main', 'heavy', 'boss'].map((k) => ['적 ' + CONFIG.enemies[k].name, enemyCfg(k), CONFIG.enemies[k].body, k === 'boss']),
+  ];
+  const over = CONFIG.perf.modelOverhang;
+  const shapes = new Set();
+  for (const [name, cfg, style, boss] of list) {
+    const v = makeVehicleMesh(cfg, col, style);
+    if (boss) addBossParts(v, cfg, col);
+    v.group.updateMatrixWorld(true);
+    const n = tris(v.group);
+    const hb = box(v.group.children.filter((c) => c.isMesh));
+    const tb = box(v.turret.children.filter((c) => c.isMesh));
+    const h = cfg.hull, tu = cfg.turret;
+    const rear = h.l / 2 + (cfg.engine ? cfg.engine.l - cfg.engine.overlap : 0);   // 보스는 뒤로 튀어나온 엔진 블록(약점 판정)까지
+    const hullOk = hb.max.x <= h.w / 2 + over && hb.min.x >= -h.w / 2 - over && hb.max.z <= h.l / 2 + over && hb.min.z >= -rear - over
+      && hb.max.x >= h.w / 2 - over && hb.max.z >= h.l / 2 - over && hb.min.z <= -rear + over && hb.max.y >= h.y + h.h / 2 - over;
+    const turOk = tb.max.x <= tu.w / 2 + over && tb.min.x >= -tu.w / 2 - over && tb.max.z <= -tu.back + tu.l / 2 + over && tb.min.z >= -tu.back - tu.l / 2 - over
+      && tb.max.x >= tu.w / 2 - over && tb.min.y <= tu.y - tu.h / 2 + over;
+    check(`${name}: 삼각형 ${n}개 ≤ ${CONFIG.perf.tankTriangles}, 차체·포탑이 판정 상자와 ${over}m 안에서 맞는다`,
+      n > 300 && n <= CONFIG.perf.tankTriangles && hullOk && turOk,
+      `tris ${n} hull ${[hb.min.x, hb.max.x, hb.min.z, hb.max.z].map((x) => x.toFixed(2))} turret ${[tb.min.x, tb.max.x, tb.min.z, tb.max.z].map((x) => x.toFixed(2))}`);
+    // 포탑 회전축·포 기울임 축이 sim 의 turretPivot·muzzlePos 계산과 같은 자리
+    const t = { x: 0, z: 0, yaw: 0, turretYaw: 0, gunPitch: 0, cfg };
+    const piv = turretPivot(t), mz = muzzlePos(t);
+    const gp = new THREE.Vector3(); v.gunPivot.getWorldPosition(gp);
+    const tip = box([v.barrel]).max.z;
+    check(`${name}: 포탑 축·포구 위치가 시뮬레이션과 같다 (포신 끝 오차 0.5m 이내)`,
+      Math.abs(v.turret.position.y - piv[1]) < 1e-6 && Math.abs(v.turret.position.z - piv[2]) < 1e-6
+      && Math.abs(gp.z - (mz[2] - cfg.gunLength)) < 1e-6 && Math.abs(tip - mz[2]) <= 0.5, `tip ${tip.toFixed(2)} muzzle ${mz[2].toFixed(2)}`);
+    if (!boss) check(`${name}: 그리기 호출을 아끼게 메시 4개(차체·포탑·포방패·포신)`, meshes(v.group) === 4, `${meshes(v.group)}`);
+    shapes.add(`${style}:${n}`);
+  }
+  check('경·중형·중전차·보스 생김새가 서로 다르다 (삼각형 수가 모두 다름)', new Set([...shapes].map((s) => s.split(':')[1])).size === 4, [...shapes].join(' '));
+  const at = makeVehicleMesh(enemyCfg('atgun'), col, 'atgun');
+  const dr = makeDroneMesh();
+  check('대전차포·드론 모델도 만들어지고 탱크 상한 안', tris(at.group) > 100 && tris(at.group) <= CONFIG.perf.tankTriangles && tris(dr.group) > 20 && tris(dr.group) <= CONFIG.perf.tankTriangles,
+    `${tris(at.group)} ${tris(dr.group)}`);
+  // 최악 장면(웨이브 15 보스: 적 16 + 내 탱크) 을 전부 가장 무거운 모델로 쳐도 삼각형 상한의 일부
+  const worst = Math.max(...list.map(([, cfg, style, boss]) => { const v = makeVehicleMesh(cfg, col, style); if (boss) addBossParts(v, cfg, col); return tris(v.group); }));
+  check('탱크 17대가 모두 가장 무거운 모델이어도 삼각형 상한의 1/4 이하', worst * 17 <= CONFIG.perf.maxTriangles / 4, `${worst * 17}`);
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);

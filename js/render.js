@@ -3,6 +3,7 @@ import * as THREE from '../vendor/three/three.module.js';
 import { CONFIG } from './config.js';
 import { turretPivot, muzzlePos } from './sim/world.js';
 import { DEG, dirFromYawPitch, clamp } from './sim/math.js';
+import { makeVehicleMesh, addBossParts, makeDroneMesh, makePickupMesh } from './models.js';
 
 const SKY = 0xe6c8a2;      // 컨셉 그림의 따뜻한 오후 하늘
 const SKY_COLOR = new THREE.Color(SKY);
@@ -87,7 +88,9 @@ export function createRenderer(canvas, world) {
     let v = views.get(t.id);
     if (!v) {
       const key = t.kind === 'player' ? 'player' : t.kind === 'target' ? 'target' : t.enemyType;
-      v = makeVehicleMesh(t.cfg, PALETTE[key] || PALETTE.main, t.enemyType === 'atgun');
+      // 생김새: 내 탱크는 고른 차종, 적은 빌려 쓰는 차체 종류 (표적은 중형)
+      const style = t.kind === 'player' ? world.tankKey : t.def ? t.def.body : 'medium';
+      v = makeVehicleMesh(t.cfg, PALETTE[key] || PALETTE.main, style);
       v.group.rotation.order = 'YXZ';          // 방향(Y)을 먼저 돌리고 그 위에서 앞뒤·좌우로 기울인다
       v.tilt = { x: 0, z: 0, vx: 0, vz: 0 };
       scene.add(v.group);
@@ -467,158 +470,6 @@ export function createRenderer(canvas, world) {
   return { renderer, scene, camera, updateCamera, onEvent, sync, render, setSightMode, resize, fx };
 }
 
-// ── 도형 합치기: 여러 상자를 색을 가진 하나의 메시로 (그리기 호출 줄이기) ──
-function merge(parts) {
-  const pos = [], nor = [], col = [];
-  const m = new THREE.Matrix4(), e = new THREE.Euler(), q = new THREE.Quaternion(), c = new THREE.Color();
-  for (const pt of parts) {
-    let g = pt.geo.index ? pt.geo.toNonIndexed() : pt.geo.clone();
-    e.set(...(pt.rot || [0, 0, 0]));
-    q.setFromEuler(e);
-    m.compose(new THREE.Vector3(...(pt.pos || [0, 0, 0])), q, new THREE.Vector3(1, 1, 1));
-    g.applyMatrix4(m);
-    c.setHex(pt.color);
-    const P = g.attributes.position.array, N = g.attributes.normal.array;
-    for (let i = 0; i < P.length; i++) { pos.push(P[i]); nor.push(N[i]); }
-    for (let i = 0; i < P.length / 3; i++) col.push(c.r, c.g, c.b);
-  }
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  return out;
-}
-
-// ── 전차 · 대전차포 (로우폴리 — M4에서 Blender 모델로 교체) ──
-function makeVehicleMesh(cfg, [body, dark], isGun) {
-  const TRACK = 0x2a2724;
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0.2, flatShading: true });
-  const mk = (geo) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; m.receiveShadow = true; return m; };
-  const B = (w, h, d) => new THREE.BoxGeometry(w, h, d);
-  const h = cfg.hull, tu = cfg.turret;
-  const g = new THREE.Group();
-
-  if (isGun) {
-    // 포가: 낮은 받침 + 두 갈래 다리 + 바퀴
-    g.add(mk(merge([
-      { geo: B(1.4, 0.35, 1.2), color: dark, pos: [0, 0.45, 0] },
-      { geo: B(0.25, 0.2, 2.6), color: dark, pos: [-0.6, 0.15, -1.2], rot: [0, 0.35, 0] },
-      { geo: B(0.25, 0.2, 2.6), color: dark, pos: [0.6, 0.15, -1.2], rot: [0, -0.35, 0] },
-      { geo: new THREE.CylinderGeometry(0.45, 0.45, 0.2, 10), color: TRACK, pos: [-1.0, 0.45, 0.1], rot: [0, 0, Math.PI / 2] },
-      { geo: new THREE.CylinderGeometry(0.45, 0.45, 0.2, 10), color: TRACK, pos: [1.0, 0.45, 0.1], rot: [0, 0, Math.PI / 2] },
-    ])));
-  } else {
-    const innerW = h.w - 1.1;
-    g.add(mk(merge([
-      { geo: B(innerW, h.h * 0.7, h.l * 0.86), color: body, pos: [0, h.y + 0.1, -0.1] },
-      { geo: B(innerW, 0.16, 1.5), color: body, pos: [0, h.y + 0.2, h.l * 0.4], rot: [0.42, 0, 0] },
-      { geo: B(h.w, 0.12, h.l * 0.92), color: dark, pos: [0, h.y + 0.38, -0.05] },
-      { geo: B(0.62, 0.95, h.l), color: TRACK, pos: [-(h.w / 2 - 0.31), 0.5, 0] },
-      { geo: B(0.62, 0.95, h.l), color: TRACK, pos: [h.w / 2 - 0.31, 0.5, 0] },
-      ...[-1, 1].flatMap((s) => [0, 1, 2, 3, 4, 5].map((i) => ({
-        geo: new THREE.CylinderGeometry(0.38, 0.38, 0.2, 8), color: 0x3d3a35,
-        pos: [s * (h.w / 2 + 0.02), 0.42, -h.l / 2 + 0.7 + i * (h.l - 1.4) / 5], rot: [0, 0, Math.PI / 2],
-      }))),
-    ])));
-  }
-
-  const turret = new THREE.Group();
-  turret.position.set(0, tu.y, -tu.back);
-  g.add(turret);
-  if (isGun) {
-    turret.add(mk(merge([
-      { geo: B(tu.w, tu.h, 0.12), color: body, pos: [0, 0, 0], rot: [-0.12, 0, 0] },
-      { geo: B(0.5, 0.4, 0.8), color: dark, pos: [0, -0.4, -0.2] },
-    ])));
-  } else {
-    turret.add(mk(merge([
-      { geo: B(tu.w, tu.h, tu.l), color: body },
-      { geo: B(tu.w * 0.8, tu.h * 0.6, 0.7), color: dark, pos: [0, -0.05, -tu.l / 2 - 0.3] },
-      { geo: new THREE.CylinderGeometry(0.32, 0.36, 0.3, 10), color: dark, pos: [tu.w * 0.22, tu.h / 2 + 0.15, -tu.l * 0.15] },
-    ])));
-  }
-  const gunPivot = new THREE.Group();
-  gunPivot.position.set(0, isGun ? -0.1 : 0, isGun ? 0.1 : tu.l / 2 - 0.2);
-  turret.add(gunPivot);
-  if (!isGun) gunPivot.add(mk(merge([{ geo: B(0.9, 0.55, 0.6), color: dark, pos: [0, 0, 0.15] }])));
-  const barrelZ = cfg.gunLength / 2 + 0.3;
-  const barrel = new THREE.Group(); barrel.position.z = barrelZ; gunPivot.add(barrel);
-  barrel.add(mk(merge([
-    { geo: new THREE.CylinderGeometry(0.11, 0.14, cfg.gunLength, 10), color: dark, rot: [Math.PI / 2, 0, 0] },
-    { geo: new THREE.CylinderGeometry(0.19, 0.19, 0.45, 10), color: dark, pos: [0, 0, cfg.gunLength / 2 - 0.2], rot: [Math.PI / 2, 0, 0] },
-  ])));
-  return { group: g, turret, gunPivot, barrel, barrelZ, turretY: tu.y, mat, dead: false };
-}
-
-// 보스 「요새전차」: 보조 포탑 2개 + 뒤쪽 엔진 블록(빛나는 약점)
-function addBossParts(v, cfg, [body, dark]) {
-  const mk = (geo) => { const m = new THREE.Mesh(geo, v.mat); m.castShadow = true; m.receiveShadow = true; return m; };
-  const B = (w, h, d) => new THREE.BoxGeometry(w, h, d);
-  const S = cfg.sub, E = cfg.engine, h = cfg.hull;
-  v.subs = S.mounts.map(([ox, oz]) => {
-    const g = new THREE.Group();
-    g.position.set(ox, S.y, oz);
-    g.add(mk(merge([
-      { geo: B(S.w, S.h, S.l), color: body },
-      { geo: new THREE.CylinderGeometry(0.09, 0.11, S.gunLength, 8), color: dark, pos: [0, 0, S.l / 2 + S.gunLength / 2 - 0.2], rot: [Math.PI / 2, 0, 0] },
-    ])));
-    v.group.add(g);
-    return g;
-  });
-  const ez = -(h.l / 2 + E.l / 2 - E.overlap);
-  v.group.add(mk(merge([
-    { geo: B(E.w, E.h, E.l), color: dark, pos: [0, E.y, ez] },
-    { geo: new THREE.CylinderGeometry(0.22, 0.22, 1.2, 8), color: 0x2a2724, pos: [-E.w / 2 + 0.4, E.y + E.h / 2 + 0.5, ez] },
-    { geo: new THREE.CylinderGeometry(0.22, 0.22, 1.2, 8), color: 0x2a2724, pos: [E.w / 2 - 0.4, E.y + E.h / 2 + 0.5, ez] },
-    // 위쪽 장갑판 · 옆 치마
-    { geo: B(h.w * 0.7, 0.35, h.l * 0.45), color: body, pos: [0, h.y + h.h / 2 + 0.1, -h.l * 0.2] },
-    { geo: B(0.25, h.h * 0.55, h.l * 0.9), color: dark, pos: [-h.w / 2 - 0.05, h.y + 0.25, 0] },
-    { geo: B(0.25, h.h * 0.55, h.l * 0.9), color: dark, pos: [h.w / 2 + 0.05, h.y + 0.25, 0] },
-  ])));
-  // 엔진 방열판: 뒤에서 보면 빨갛게 빛난다 (여기를 쏘라는 표시)
-  const glow = new THREE.Mesh(merge([0, 1, 2, 3].map((i) => ({
-    geo: B(E.w * 0.86, 0.14, 0.08), color: 0xffffff, pos: [0, E.y - E.h / 2 + 0.25 + i * 0.27, ez - E.l / 2 - 0.03],
-  }))), new THREE.MeshBasicMaterial({ color: 0xff5a1e }));
-  v.group.add(glow);
-  v.glow = glow;
-}
-
-function makeDroneMesh() {
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.4, flatShading: true });
-  const g = new THREE.Group();
-  const B = (w, h, d) => new THREE.BoxGeometry(w, h, d);
-  const body = new THREE.Mesh(merge([
-    { geo: B(0.7, 0.25, 0.9), color: 0x3a3d40 },
-    { geo: B(1.9, 0.08, 0.12), color: 0x2a2c2e, rot: [0, Math.PI / 4, 0] },
-    { geo: B(1.9, 0.08, 0.12), color: 0x2a2c2e, rot: [0, -Math.PI / 4, 0] },
-    { geo: B(0.35, 0.3, 0.35), color: 0x6b5a2a, pos: [0, -0.25, 0] },
-  ]), mat);
-  body.castShadow = true;
-  g.add(body);
-  const rotors = new THREE.Mesh(merge([-1, 1].flatMap((a) => [-1, 1].map((b) => ({
-    geo: new THREE.CylinderGeometry(0.38, 0.38, 0.02, 12), color: 0x8a8d90, pos: [a * 0.67, 0.12, b * 0.67],
-  })))), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.45, depthWrite: false }));
-  g.add(rotors);
-  const light = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff2a1a }));
-  light.position.set(0, 0.18, 0.4);
-  g.add(light);
-  return { group: g, rotors, light };
-}
-
-function makePickupMesh(type) {
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, emissive: type === 'repair' ? 0x103a14 : 0x3a2c08 });
-  const B = (w, h, d) => new THREE.BoxGeometry(w, h, d);
-  const parts = type === 'repair'
-    ? [{ geo: B(1.2, 1.2, 1.2), color: 0x3f9a4a }, { geo: B(1.25, 0.25, 0.7), color: 0xffffff }, { geo: B(1.25, 0.7, 0.25), color: 0xffffff },
-      { geo: B(0.7, 0.25, 1.25), color: 0xffffff }, { geo: B(0.25, 0.7, 1.25), color: 0xffffff }]
-    : [{ geo: B(1.4, 0.9, 0.9), color: 0x9a7a2a }, { geo: B(1.45, 0.15, 0.95), color: 0x3a3020, pos: [0, 0.2, 0] },
-      ...[-0.35, 0, 0.35].map((x) => ({ geo: new THREE.CylinderGeometry(0.13, 0.13, 0.5, 8), color: 0xe0b040, pos: [x, 0.6, 0] }))];
-  const m = new THREE.Mesh(merge(parts), mat);
-  m.castShadow = true;
-  return m;
-}
-
-// ── 바닥 · 도로 · 거리 표시 · 경계 ──
 // 타일 텍스처: 다 받아지면 재질에 붙인다 (받기 전·실패 시에는 비슷한 단색으로 보인다)
 const texLoader = new THREE.TextureLoader();
 function applyTile(mat, url, repeat, aniso) {
