@@ -1245,6 +1245,23 @@ console.log('\n[실사풍 3D 모델 (models/) — 파일이 온전하고 판정�
     [L.sky.w, L.sky.h, L.sky.cloudCover, S.groundSeg, S.dunes.step, S.pebbles, S.scorch, S.wallSeg, L.skyline.ruins, L.skyline.boxTile, L.skyline.towerMaxH].every(Number.isFinite));
 }
 
+console.log('\n[포탑 자세 — 격파된 표적이 되살아나면 포탑·포신이 제자리로 돌아온다]');
+{
+  const { turretPose } = await import('../js/pose.js');
+  const w = createWorld({ mode: 'range' }), t = w.targets.find((x) => x.label.startsWith('비스듬히')), p = w.player;
+  check('살아 있는 탱크의 포탑은 제자리 (높이 0 · 기울기 0)', JSON.stringify(turretPose(t)) === JSON.stringify({ y: 0, rx: 0, rz: 0 }));
+  applyDamage(w, t, 99999, p.id, [p.x, 1, p.z]);
+  let maxY = 0, tiltWhenDown = 0;
+  for (let i = 0; i < 60 * 3; i++) { stepWorld(w, {}, 1 / 60); const q = turretPose(t); maxY = Math.max(maxY, q.y); if (!t.alive && t.pop.y === 0) tiltWhenDown = Math.max(tiltWhenDown, Math.abs(q.rx)); }
+  check('격파되면 포탑이 튀어 올랐다가 기울어진 채 내려앉는다', !t.alive && maxY > 1 && tiltWhenDown > 0.3 && turretPose(t).y === 0, `maxY ${maxY.toFixed(2)} tilt ${tiltWhenDown.toFixed(2)}`);
+  for (let i = 0; i < 60 * (CONFIG.target.respawn + 1); i++) stepWorld(w, {}, 1 / 60);
+  check('되살아난 표적은 포탑이 다시 제자리다 (격파 때 기울기가 남지 않는다)', t.alive && JSON.stringify(turretPose(t)) === JSON.stringify({ y: 0, rx: 0, rz: 0 }));
+  // 기울기가 남아 있는 상태값을 일부러 넣어도 살아 있으면 0 (화면은 이 값을 매 프레임 그대로 쓴다)
+  check('살아 있으면 남은 튐 값과 무관하게 제자리', JSON.stringify(turretPose({ alive: true, pop: { y: 0, vy: 0, rot: 2.4 } })) === JSON.stringify({ y: 0, rx: 0, rz: 0 }));
+  const render = readFileSync(new URL('../js/render.js', import.meta.url), 'utf8');
+  check('화면은 포탑 자세를 매 프레임 계산값 그대로 적용한다', render.includes('const pose = turretPose(t);') && render.includes('v.turret.rotation.x = pose.rx;') && !render.includes('t.pop.rot * 0.5'));
+}
+
 console.log('\n[멈춤 방지 — 한 부분의 오류가 게임 전체를 세우지 않는다 · 파일이 섞여 받아지지 않는다]');
 {
   const { createGuard } = await import('../js/guard.js');

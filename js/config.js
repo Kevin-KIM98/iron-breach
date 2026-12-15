@@ -75,6 +75,7 @@ export const CONFIG = {
     hullKick: 1.1, hullHitKick: 0.8,     // 발사 / 피격 때 주는 회전 속도 (rad/s)
     hullSpring: 90, hullDamp: 9,         // 되돌아오는 힘 / 흔들림 줄어드는 정도
     hullKickMax: 0.14,                   // 최대 기울기 (rad)
+    wreckTilt: [0.5, 0.3],               // 격파돼 튀어 오른 포탑이 기우는 정도 (앞뒤 · 좌우, 회전량에 곱함)
   },
 
   // ── M4: 소리 (크기는 0~1) ──

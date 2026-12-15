@@ -5,6 +5,7 @@ import { turretPivot, muzzlePos } from './sim/world.js';
 import { DEG, dirFromYawPitch, clamp } from './sim/math.js';
 import { makeVehicleMesh, addBossParts, makeDroneMesh, makePickupMesh } from './models.js';
 import { requestAllModels, onModelReady, makeModelVehicle, makeModelSubTurret, makeModelDrone, spinDroneRotors } from './modelassets.js';
+import { turretPose } from './pose.js';
 import { buildSky, buildGround, buildDunes, buildRocks, buildSkyline, buildWalls, buildDebris, applyTile } from './scenery.js';
 
 const SKY = CONFIG.look.sky.horizon;      // 지평선·안개 색 (컨셉 그림의 따뜻한 오후 하늘)
@@ -349,17 +350,17 @@ export function createRenderer(canvas, world) {
         const soot = v.model ? CONFIG.look.models.wreck : 0x2a2622;      // 그림이 입혀진 모델은 원래 어두워서 덜 어둡게 곱한다
         for (const [m, c] of v.tints || [[v.mat, 0xffffff]]) m.color.setHex(dead ? soot : c);
       }
+      // 포탑 자세는 매 프레임 계산한 값 그대로 (살아 있으면 제자리 — 되살아난 표적에 격파 때 기울기가 남지 않게)
+      const pose = turretPose(t);
+      v.turret.position.y = v.turretY + pose.y;
+      v.turret.rotation.x = pose.rx;
+      v.turret.rotation.z = pose.rz;
       if (dead) {
-        v.turret.position.y = v.turretY + t.pop.y;
-        v.turret.rotation.x = t.pop.rot * 0.5;
-        v.turret.rotation.z = t.pop.rot * 0.3;
         const age = t.wreckAge ?? 0;
         if (age < 8 || t.kind === 'target') {
           if (Math.random() < dt * 10) fx.spawnSmoke([t.x, 2, t.z], [(Math.random() - 0.5), 3, (Math.random() - 0.5)], 2.2, 3.5, 0x2e2a27);
           if (Math.random() < dt * 6) fx.spawnFire([t.x, 1.6, t.z], [0, 1, 0], 2, 0.5, 0.8);
         }
-      } else if (v.turret.position.y !== v.turretY) {
-        v.turret.position.y = v.turretY; v.turret.rotation.x = 0; v.turret.rotation.z = 0;
       }
       if (v.laser) {
         const warn = t.alive && t.ai && t.ai.warn > 0;
