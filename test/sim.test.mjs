@@ -1139,25 +1139,45 @@ console.log('\n[실사풍 3D 모델 (models/) — 파일이 온전하고 판정�
   }
   check(`모델 ${M.names.length}종의 생김새가 서로 다르다`, seen.size === M.names.length, [...seen].join(' '));
   check('장식 예외는 대전차포에만 있다 (탱크는 예외 없이 판정 상자에 맞춘다)', Object.keys(M.decor).join() === 'atgun' && M.decor.atgun.hullRear <= 0.8 && M.decor.atgun.turretRear <= 0.6);
-  // 배경 소품 (바위 · 폐허 건물): 한 덩어리, 바닥이 땅(y=0)에 닿고, 삼각형 상한 안
-  const propTris = {};
+  // 통짜 모델 (바위 · 폐허 건물 · 드론): 한 덩어리, 바닥이 y=0, 삼각형 상한 안
+  const propTris = {}, propPart = {};
   for (const name of M.props) {
     const file = (ext) => new URL(name + ext, dir);
     const have = ['.json', '.bin', '.jpg'].every((e) => existsSync(file(e)));
-    check(`배경 소품 ${name}: 모델 파일 3개(json·bin·jpg)가 있다`, have);
+    check(`통짜 모델 ${name}: 모델 파일 3개(json·bin·jpg)가 있다`, have);
     if (!have) continue;
     bytes += ['.json', '.bin', '.jpg'].reduce((a, e) => a + statSync(file(e)).size, 0);
     const meta = JSON.parse(readFileSync(file('.json'), 'utf8'));
     const raw = readFileSync(file('.bin'));
     const parts = decodeModel(meta, raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
     const p = parts.hull, bb = partBounds(p);
-    propTris[name] = p.tris;
-    check(`배경 소품 ${name}: 한 덩어리 · 삼각형 ${p.tris}개 ≤ ${CONFIG.perf.propTriangles} · 바닥이 땅에 닿고 가로세로 약 1 (게임에서 크기를 곱해 쓴다)`,
+    propTris[name] = p.tris; propPart[name] = p;
+    check(`통짜 모델 ${name}: 한 덩어리 · 삼각형 ${p.tris}개 ≤ ${CONFIG.perf.propTriangles} · 바닥이 y=0 이고 가로세로 약 1 (게임에서 크기를 곱해 쓴다)`,
       Object.keys(parts).join() === 'hull' && p.tris > 200 && p.tris <= CONFIG.perf.propTriangles && p.idx.length === p.tris * 3 && Math.max(...p.idx) < p.pos.length / 3
       && Math.abs(bb.min[1]) < 0.02 && bb.max[1] > 0.3 && Math.abs(bb.max[2] - bb.min[2] - 1) < 0.05 && bb.max[0] - bb.min[0] > 0.6 && bb.max[0] - bb.min[0] < 1.4,
       `${[...bb.min, ...bb.max].map((x) => x.toFixed(2))}`);
   }
-  check(`받는 양(탱크 모델 + 배경 소품 전체) ≤ ${(M.maxBytes / 1e6).toFixed(1)}MB`, bytes > 0 && bytes <= M.maxBytes, `${bytes}`);
+  // 실사풍 드론: 크기를 곱한 모양이 판정 상자에서 0.4m 넘게 벗어나지 않고, 프로펠러 원판이 모델의 모터 축 끝에 놓인다
+  if (propPart.drone) {
+    const D = M.drone, E = CONFIG.enemies.drone, P = propPart.drone.pos, bb = partBounds(propPart.drone);
+    const half = [0, 1, 2].map((i) => (bb.max[i] - bb.min[i]) / 2 * D.size);
+    check(`드론 모델(길이 ${D.size}m)이 판정 상자(${E.hw * 2}×${E.hh * 2}×${E.hl * 2}m)에서 ${over}m 넘게 벗어나지 않는다`,
+      half[0] <= E.hw + over && half[1] <= E.hh + over && half[2] <= E.hl + over && half[0] >= E.hw - over && half[2] >= E.hl - over,
+      half.map((x) => x.toFixed(2)).join(' '));
+    // 귀퉁이마다 가장 높은 점 = 모터 축 끝
+    let rotorOk = true; const tops = [];
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      let top = null;
+      for (let i = 0; i < P.length; i += 3) if (P[i] * sx > 0.3 && P[i + 2] * sz > 0.25 && (!top || P[i + 1] > top[1])) top = [P[i], P[i + 1], P[i + 2]];
+      tops.push(top.map((x) => x.toFixed(2)).join(','));
+      rotorOk = rotorOk && Math.hypot(top[0] - sx * D.rotor[0], top[2] - sz * D.rotor[2]) <= 0.03 && Math.abs(top[1] - D.rotor[1]) <= 0.02;
+    }
+    check('드론 프로펠러 원판 네 장이 모델의 모터 축 끝(오차 3cm 이내)에 놓이고 서로 겹치지 않는다',
+      rotorOk && D.rotorR < D.rotor[0] && D.rotorR < D.rotor[2] && D.rotorR * D.size > 0.25, tops.join(' | '));
+    check('드론 경고등이 몸통 위쪽 앞에 있다 (모델 범위 안)', D.light[2] > 0.1 && D.light[2] < bb.max[2] && D.light[1] > bb.max[1] * 0.5 && D.light[1] <= bb.max[1] + 0.02 && Math.abs(D.light[0]) < 0.1);
+  }
+  check('드론도 실사풍 모델을 쓴다 (통짜 모델 목록에 있다)', M.props.includes(M.drone.name));
+  check(`받는 양(탱크 모델 + 통짜 모델 전체) ≤ ${(M.maxBytes / 1e6).toFixed(1)}MB`, bytes > 0 && bytes <= M.maxBytes, `${bytes}`);
   // 최악 장면(웨이브 15 보스: 적 16 + 내 탱크)을 전부 가장 무거운 모델로 쳐도 삼각형 상한의 절반 이하 (그림자까지 두 번 그려도 상한 안)
   check('실사풍 탱크 17대가 모두 가장 무거운 모델이어도 삼각형 상한의 절반 이하', maxTris * 17 <= CONFIG.perf.maxTriangles / 2, `${maxTris * 17}`);
   check('모든 차체 종류(경·중형·중전차·보스·대전차포)에 실사풍 모델이 있다',
@@ -1219,7 +1239,8 @@ console.log('\n[실사풍 3D 모델 (models/) — 파일이 온전하고 판정�
   };
   const tw = tri(wv), tr = tri(rg);
   check(`배경 삼각형: 웨이브 맵 ${tw} · 사격장 ${tr} ≤ ${CONFIG.perf.sceneryTriangles}`, tw > 20000 && tw <= CONFIG.perf.sceneryTriangles && tr <= CONFIG.perf.sceneryTriangles);
-  check('배경 전부 + 가장 무거운 탱크 17대를 그려도 삼각형 상한 안', CONFIG.perf.sceneryTriangles + maxTris * 17 <= CONFIG.perf.maxTriangles, `${CONFIG.perf.sceneryTriangles + maxTris * 17}`);
+  check('배경 전부 + 가장 무거운 탱크 17대 + 드론 10대를 그려도 삼각형 상한 안', CONFIG.perf.sceneryTriangles + maxTris * 17 + (propTris.drone || 0) * 10 <= CONFIG.perf.maxTriangles,
+    `${CONFIG.perf.sceneryTriangles + maxTris * 17 + (propTris.drone || 0) * 10}`);
   check('배경 숫자가 config.look 에 있다 (sky · scenery · skyline)',
     [L.sky.w, L.sky.h, L.sky.cloudCover, S.groundSeg, S.dunes.step, S.pebbles, S.scorch, S.wallSeg, L.skyline.ruins, L.skyline.boxTile, L.skyline.towerMaxH].every(Number.isFinite));
 }

@@ -4,7 +4,7 @@ import { CONFIG } from './config.js';
 import { turretPivot, muzzlePos } from './sim/world.js';
 import { DEG, dirFromYawPitch, clamp } from './sim/math.js';
 import { makeVehicleMesh, addBossParts, makeDroneMesh, makePickupMesh } from './models.js';
-import { requestAllModels, onModelReady, makeModelVehicle, makeModelSubTurret } from './modelassets.js';
+import { requestAllModels, onModelReady, makeModelVehicle, makeModelSubTurret, makeModelDrone, spinDroneRotors } from './modelassets.js';
 import { buildSky, buildGround, buildDunes, buildRocks, buildSkyline, buildWalls, buildDebris, applyTile } from './scenery.js';
 
 const SKY = CONFIG.look.sky.horizon;      // 지평선·안개 색 (컨셉 그림의 따뜻한 오후 하늘)
@@ -117,6 +117,17 @@ export function createRenderer(canvas, world) {
     views.delete(id);
   }
   onModelReady((name) => { for (const [id, v] of views) if (v.waiting === name) dropView(id); });
+  // 드론 그림 하나를 지운다. 드론끼리 같이 쓰는 도형·재질(실사풍 모델)은 남긴다
+  function dropDrone(id, v) {
+    scene.remove(v.group);
+    v.group.traverse((o) => {
+      if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose();
+      if (o.material && !o.material.userData.shared) o.material.dispose();
+    });
+    droneViews.delete(id);
+  }
+  // 드론 모델이 늦게 도착하면 떠 있는 코드 조립 드론을 지워 다음 프레임에 실사풍으로 다시 만든다
+  onModelReady((name) => { if (name === CONFIG.look.models.drone.name) for (const [id, v] of droneViews) if (!v.model) dropDrone(id, v); });
 
   // ── 포탄 · 예광탄 ──
   const shellInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.09, 0.09, 1.8, 6).rotateX(Math.PI / 2),
@@ -373,15 +384,16 @@ export function createRenderer(canvas, world) {
     for (const d of world.drones) {
       seen.add(d.id);
       let v = droneViews.get(d.id);
-      if (!v) { v = makeDroneMesh(); scene.add(v.group); droneViews.set(d.id, v); }
+      if (!v) { v = makeModelDrone() || makeDroneMesh(); scene.add(v.group); droneViews.set(d.id, v); }
       v.group.position.set(d.x, d.y + Math.sin(performance.now() / 180 + d.id) * 0.08, d.z);
       v.group.rotation.y = d.yaw;
-      v.rotors.rotation.y += dt * 40;
+      if (!v.model) v.rotors.rotation.y += dt * 40;      // 실사풍 드론의 프로펠러는 아래 spinDroneRotors 가 한꺼번에 돌린다
       const armed = d.fuse >= 0;
       v.light.material.color.setHex(armed && Math.floor(performance.now() / 70) % 2 ? 0xffffff : 0xff2a1a);
       v.light.scale.setScalar(armed ? 1.8 : 1);
     }
-    for (const [id, v] of droneViews) if (!seen.has(id)) { scene.remove(v.group); droneViews.delete(id); }
+    spinDroneRotors(dt);
+    for (const [id, v] of droneViews) if (!seen.has(id)) { dropDrone(id, v); }
 
     // 보급 상자
     seen.clear();

@@ -16,7 +16,7 @@ const names = process.argv.length > 2 ? process.argv.slice(2) : [...M.names, ...
 const tmp = mkdtempSync(join(tmpdir(), 'ib-models-'));
 for (const name of names) {
   const spec = JSON.parse(readFileSync(join(here, 'specs', name + '.json'), 'utf8'));
-  // 차량(names)은 차체·포탑·포신으로 잘라 판정 상자에 맞추고, 배경 소품(props)은 통째로 쓴다
+  // 차량(names)은 차체·포탑·포신으로 잘라 판정 상자에 맞추고, 통짜 모델(props: 바위·폐허·드론)은 통째로 쓴다
   const full = { name, glb: join(here, 'src', name + '.glb'), texSize: spec.texSize || M.texSize, ...(spec.tex || {}) };   // tex: { bright, gamma, sat }
   if (M.names.includes(name)) Object.assign(full, { cut: spec.cut, adjust: spec.adjust || {}, fit: modelFit(CONFIG, name) });
   const file = join(tmp, name + '.json');

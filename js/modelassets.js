@@ -45,7 +45,7 @@ export function requestModel(name) {
       loadImage(dir + meta.map),
     ]);
     const parts = decodeModel(meta, buf);
-    a.geo = Object.fromEntries(Object.entries(parts).map(([k, part]) => [k, geometry(part)]));      // 차량: hull·turret·gun, 배경 소품: hull 하나
+    a.geo = Object.fromEntries(Object.entries(parts).map(([k, part]) => [k, geometry(part)]));      // 차량: hull·turret·gun, 통짜 모델: hull 하나
     a.box = meta.parts.hull;
     a.image = image;
     a.tris = meta.tris;
@@ -56,12 +56,67 @@ export function requestModel(name) {
 
 export function requestAllModels() { for (const n of [...CONFIG.look.models.names, ...CONFIG.look.models.props]) requestModel(n); }
 
-// 배경 소품(바위·폐허 건물): 준비됐으면 { geo, map, min, max } (min·max = 도형 크기), 아니면 null
+// 통짜 모델(바위·폐허 건물): 준비됐으면 { geo, map, min, max } (min·max = 도형 크기), 아니면 null
 export function getProp(name) {
   const a = assets.get(name);
   if (!a || a.status !== 'ready') return null;
   return { geo: a.geo.hull, map: textureFor(a, 'own'), min: a.box.min, max: a.box.max };
 }
+
+// 자폭 드론: 통짜 모델 + 도는 프로펠러 원판 + 경고등. 돌려주는 모양은 models.js 의 makeDroneMesh 와 같다 ({ group, rotors, light }). 준비가 안 됐으면 null
+// 프로펠러는 그림을 돌려서 표현한다 (드론이 몇 대든 그림 한 장 · 재질 한 개)
+let droneKit = null;
+function droneParts(a) {
+  if (droneKit) return droneKit;
+  const M = CONFIG.look.models, D = M.drone;
+  const body = new THREE.MeshStandardMaterial({ map: textureFor(a, 'own'), roughness: D.roughness, metalness: D.metalness });
+  // 프로펠러 그림: 빠르게 돌아 번진 날개 두 장 + 옅은 원
+  const N = 128, c = document.createElement('canvas'); c.width = c.height = N;
+  const g = c.getContext('2d'), h = N / 2;
+  const ring = g.createRadialGradient(h, h, h * 0.15, h, h, h);
+  ring.addColorStop(0, 'rgba(40,42,44,0.0)'); ring.addColorStop(0.5, 'rgba(60,62,64,0.22)'); ring.addColorStop(0.93, 'rgba(70,72,74,0.4)'); ring.addColorStop(1, 'rgba(70,72,74,0)');
+  g.fillStyle = ring; g.fillRect(0, 0, N, N);
+  g.translate(h, h);
+  for (let i = 0; i < 2; i++) {
+    g.rotate(Math.PI * i);
+    const blade = g.createLinearGradient(0, -h * 0.34, 0, h * 0.34);
+    blade.addColorStop(0, 'rgba(25,26,28,0)'); blade.addColorStop(0.5, 'rgba(25,26,28,0.85)'); blade.addColorStop(1, 'rgba(25,26,28,0)');
+    g.fillStyle = blade; g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, h * 0.94, -0.36, 0.36); g.closePath(); g.fill();
+  }
+  const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.center.set(0.5, 0.5);
+  const rotorMat = new THREE.MeshBasicMaterial({ map, transparent: true, opacity: D.rotorOpacity, depthWrite: false, side: THREE.DoubleSide });
+  // 원판 네 장을 한 덩어리로 (모터 축 끝 바로 위, 귀퉁이마다)
+  const [rx, ry, rz] = D.rotor, r = D.rotorR, pos = [], uv = [];
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const x = sx * rx, z = sz * rz, y = ry + 0.004;
+    pos.push(x - r, y, z - r, x - r, y, z + r, x + r, y, z + r, x - r, y, z - r, x + r, y, z + r, x + r, y, z - r);
+    uv.push(0, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0);
+  }
+  const rotorGeo = new THREE.BufferGeometry();
+  rotorGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  rotorGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  rotorGeo.userData.shared = true;
+  const lightGeo = new THREE.SphereGeometry(D.lightR, 8, 6); lightGeo.userData.shared = true;
+  body.userData.shared = rotorMat.userData.shared = true;
+  droneKit = { body, map, rotorMat, rotorGeo, lightGeo };
+  return droneKit;
+}
+export function makeModelDrone() {
+  const D = CONFIG.look.models.drone, a = assets.get(D.name);
+  if (!a || a.status !== 'ready') return null;
+  const K = droneParts(a), g = new THREE.Group(), inner = new THREE.Group();
+  // 모델은 길이 1 · 바닥 y=0 → 크기를 곱하고, 높이 가운데가 드론 자리(판정 상자 가운데)에 오게 내린다
+  inner.scale.setScalar(D.size);
+  inner.position.y = -(a.box.min[1] + a.box.max[1]) / 2 * D.size;
+  const body = new THREE.Mesh(a.geo.hull, K.body); body.castShadow = true;
+  const rotors = new THREE.Mesh(K.rotorGeo, K.rotorMat);
+  const light = new THREE.Mesh(K.lightGeo, new THREE.MeshBasicMaterial({ color: 0xff2a1a }));
+  light.position.set(...D.light);
+  inner.add(body, rotors, light); g.add(inner);
+  return { group: g, rotors, light, model: D.name };
+}
+// 프로펠러 돌리기 (프레임마다 한 번, 모든 실사풍 드론이 같이 돈다)
+export function spinDroneRotors(dt) { if (droneKit) droneKit.map.rotation += dt * CONFIG.look.models.drone.rotorSpin; }
 
 // 색 지도: 원래 색('own') 또는 적 색('enemy' — 불러온 그림의 채도·색을 바꿔 한 번만 만든다)
 function textureFor(a, variant) {

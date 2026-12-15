@@ -114,7 +114,11 @@ export const CONFIG = {
     // 실사풍 3D 모델 (models/ 폴더, tools/models/build.mjs 로 만든다). 못 불러오면 코드 조립 모델(js/models.js)로 그린다
     models: {
       dir: 'models/', names: ['light', 'medium', 'heavy', 'boss', 'atgun'], texSize: 1024,
-      props: ['rock', 'ruin'],                        // 배경 소품 (바위 · 멀리 보이는 폐허 건물)
+      props: ['rock', 'ruin', 'drone'],               // 자르지 않고 통째로 쓰는 모델 (바위 · 멀리 보이는 폐허 건물 · 자폭 드론)
+      // 드론: size = 앞뒤 길이(m), 아래 좌표는 모델 기준(길이 1). rotor = 모터 축 끝 [x, y, z] (네 귀퉁이에 대칭) · 도는 프로펠러 원판 반지름·투명도·회전 속도(rad/s)
+      // light = 앞쪽 경고등 자리·반지름. 판정 상자(enemies.drone 의 hw·hh·hl)에서 0.4m 넘게 벗어나지 않는 크기여야 한다
+      drone: { name: 'drone', size: 1.6, rotor: [0.49, 0.636, 0.42], rotorR: 0.235, rotorOpacity: 0.55, rotorSpin: 38, light: [0, 0.6, 0.33], lightR: 0.03,
+        roughness: 0.7, metalness: 0.25 },
       // 판정 없는 장식이 상자 뒤로 더 나와도 되는 길이(m): 대전차포의 뒤로 뻗은 다리(차체) · 포 뒷부분(포탑)
       decor: { atgun: { hullRear: 0.75, turretRear: 0.55 } },
       roughness: 0.82, metalness: 0.08,
@@ -136,7 +140,7 @@ export const CONFIG = {
   },
 
   perf: { maxParticles: 300, trackMarks: 200, maxTracers: 60, maxCalls: 250, maxTriangles: 400000, tankTriangles: 9000, modelOverhang: 0.4,
-    propTriangles: 4000, sceneryTriangles: 110000,   // 배경 소품 1개 · 배경 전체(땅·언덕·바위·폐허·벽·잔돌)의 삼각형 상한
+    propTriangles: 4000, sceneryTriangles: 110000,   // 통짜 모델(바위·폐허·드론) 1개 · 배경 전체(땅·언덕·바위·폐허·벽·잔돌)의 삼각형 상한
     fpsInterval: 0.5, fpsWarn: 30 },   // ?fps 표시: 0.5초마다 갱신, 30 아래면 주황색
 
   // ── M2: 적 ─────────────────────────────────────────────
