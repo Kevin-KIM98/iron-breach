@@ -44,11 +44,28 @@ else:
         else: tur = np.concatenate([tur, fd], 0)
     parts = {'hull': np.concatenate(hull, 0), 'turret': tur, 'gun': front}
 for k in parts: parts[k] = M.drop_slivers(parts[k])
+adj = spec.get('adjust', {})
+# 2-0) 포신 눕히기: 생성된 모델의 포신이 위로 들려 있으면 수평으로 돌려 놓는다 (게임이 포 각도를 직접 돌리므로 원본은 수평이어야 한다)
+if cut and adj.get('gunLevel'):
+    g = parts['gun']; P = g[:, :, :3].reshape(-1, 3); z0, z1 = P[:, 2].min(), P[:, 2].max(); Lg = z1 - z0
+    def mid(f0, f1):
+        m = (P[:, 2] >= z0 + f0 * Lg) & (P[:, 2] <= z0 + f1 * Lg); q = P[m]
+        return (q[:, 1].min() + q[:, 1].max()) / 2, q[:, 2].mean()
+    (ya, za), (yb, zb) = mid(0.35, 0.5), mid(0.8, 0.95)
+    ang = np.arctan2(yb - ya, zb - za); c, sn = np.cos(ang), np.sin(ang)
+    py = ya - (za - z0) * np.tan(ang); pz = z0                       # 포신 축이 자른 면과 만나는 점
+    for o in (0, 3):                                                # 위치(0)와 법선(3)을 같은 각도로
+        y = g[:, :, o + 1] - (py if o == 0 else 0); z = g[:, :, o + 2] - (pz if o == 0 else 0)
+        g[:, :, o + 1] = y * c - z * sn + (py if o == 0 else 0); g[:, :, o + 2] = y * sn + z * c + (pz if o == 0 else 0)
+    cut['boreY'] = float(py)
+    print(' gun levelled by', round(float(np.degrees(ang)), 1), 'deg, boreY', round(float(py), 3))
 # 2-1) 자른 자리 막기: 차체 윗면(포탑 밑)과 포탑 바닥에 뚜껑. 색은 차체 갑판의 한 점을 찍어 쓴다
 if cut:
     hsoup = parts['hull']; nrm = np.cross(hsoup[:, 1, :3] - hsoup[:, 0, :3], hsoup[:, 2, :3] - hsoup[:, 0, :3])
     ar = np.linalg.norm(nrm, axis=1); upf = (nrm[:, 1] / np.maximum(ar, 1e-12) > 0.95) & (hsoup[:, :, 1].mean(1) > cut['ty'] * 0.85)
     big = np.argmax(np.where(upf, ar, 0)); cap_uv = hsoup[big, :, 6:8].mean(0)
+    if cut.get('capFromTurret'):   # 뚜껑 색을 포탑(방패)의 가장 큰 면에서 찍는다
+        tt = parts['turret']; cap_uv = tt[np.argmax(M.area(tt)), :, 6:8].mean(0)
     if 'capFrom' in cut:   # 뚜껑 색을 찍을 자리를 직접 지정 (x, z): 그 자리에 가장 가까운 윗면 삼각형
         cc = hsoup[:, :, [0, 2]].mean(1); d = np.linalg.norm(cc - cut['capFrom'], axis=1) + np.where(upf, 0, 9)
         cap_uv = hsoup[np.argmin(d), :, 6:8].mean(0)
@@ -102,23 +119,28 @@ if fit and cut:
     top = h['y'] + h['h'] / 2
     # 차체: 폭·길이·윗면 높이(자른 높이 ty → top)
     a, b = hull_box
-    hs = [h['w'] / (b[0] - a[0]) * fit.get('hullWiden', 1), top / cut.get('hullTopY', cut['ty']), h['l'] / (b[2] - a[2])]
+    hz = adj.get('hullZ', [a[2], b[2]])                        # 차체 길이에 맞출 구간 (대전차포: 뒤로 뻗은 다리는 빼고 맞춘다)
+    hs = [h['w'] / (b[0] - a[0]) * adj.get('hullWiden', 1), top / cut.get('hullTopY', cut['ty']), h['l'] / (hz[1] - hz[0])]
     base = cut['ty'] * hs[1]                                   # 포탑이 얹히는 높이 (차체와 같은 배율)
-    parts['hull'] = M.affine(parts['hull'], hs, [0, 0, -(a[2] + b[2]) / 2 * hs[2]])
+    parts['hull'] = M.affine(parts['hull'], hs, [0, 0, -(hz[0] + hz[1]) / 2 * hs[2]])
     # 포탑: 포탑 중심 기준 좌표 (원점 = 포탑 회전축, 높이 tu.y)
     a, b = tur_box
     core_h = cut.get('turretTop', b[1]) - cut['ty']          # 큐폴라 같은 돌출을 뺀 몸통 높이
-    ts = [tu['w'] / (b[0] - a[0]), (tu['y'] + tu['h'] / 2 - base) / core_h, tu['l'] / (b[2] - a[2])]
+    ts = [tu['w'] / (b[0] - a[0]) * adj.get('turretWiden', 1), (tu['y'] + tu['h'] / 2 - base) / core_h, tu['l'] / (b[2] - a[2])]
     toff = [-(a[0] + b[0]) / 2 * ts[0], base - cut['ty'] * ts[1] - tu['y'], -(a[2] + b[2]) / 2 * ts[2]]
+    if 'turretZ' in adj:                                       # 포탑 앞뒤는 차체와 같은 배율로, 이 자리(방패)가 회전축에 오게
+        ts[2] = hs[2]; toff[2] = -adj['turretZ'] * ts[2]
     parts['turret'] = M.affine(parts['turret'], ts, toff)
     # 포: 포 기울임 축(포탑 앞 tu.l/2 - 0.2, 높이 tu.y) 기준. 끝이 gunLength 에 오게, 굵기는 포탑 배율을 따른다
     g = parts['gun']; a, b = M.bbox(g)
     by = cut.get('boreY', (a[1] + b[1]) / 2)
-    pz = tu['l'] / 2 - fit.get('pivotInset', 0.2)             # 포탑 중심 기준 축 위치
+    pz = tu['l'] / 2 - adj.get('pivotInset', 0.2)             # 포탑 중심 기준 축 위치
     z_start = b[2] - (b[2] - a[2])                             # = a[2] (자른 면)
     start_local = (a[2] * ts[2] + toff[2]) - pz               # 자른 면이 포탑 배율로 가는 자리 (이어지게)
     gs_z = (gl - start_local) / (b[2] - a[2])
-    gs = [ts[0] * fit.get('gunThick', 1), ts[1] * fit.get('gunThick', 1), gs_z]
+    gs = [ts[0], ts[1], gs_z]
+    if 'gunThick' in adj:                                      # 굵기를 따로 정하면 가로·세로 같은 배율 (포신이 납작해지지 않게)
+        gt = adj['gunThick'] * min(ts[0], ts[1]); gs = [gt, gt, gs_z]
     parts['gun'] = M.affine(g, gs, [-(a[0] + b[0]) / 2 * gs[0], -by * gs[1], start_local - a[2] * gs_z])
     meta['fit'] = fit
 # 5) 저장
@@ -148,7 +170,7 @@ open(os.path.join(outdir, name + '.bin'), 'wb').write(blob)
 mat = js['materials'][0]; pbr = mat['pbrMetallicRoughness']
 def tex(ti): 
     d, _ = glb.image_bytes(js, binb, js['textures'][ti]['source']); return Image.open(io.BytesIO(d)).convert('RGB')
-size = spec.get('texSize', 1024)
+size = spec.get('texSize') or 1024
 from PIL import ImageDraw
 raw = tex(pbr['baseColorTexture']['index']); W, H = raw.size
 # UV 가 덮는 자리 표시 → 빈 자리는 가까운 색으로 번지게 채운다 (멀리서 볼 때 검은 이음새가 생기지 않게)
@@ -170,7 +192,10 @@ img[~m] = mean_col
 # 밝기: 생성된 색 지도는 조명을 뺀 어두운 값이라 사진 느낌이 나게 끌어올린다
 g = spec.get('gamma', 0.85); x = (img / 255.0) ** g
 gain = spec.get('bright', 95) / 255.0 / max(x[np.asarray(mask) > 0].mean(), 1e-6)
-x = np.clip(x * gain, 0, 1)
+x = x * gain
+if 'sat' in spec:                                              # 채도 (1 = 그대로, 0 = 회색)
+    lum = (x * [0.299, 0.587, 0.114]).sum(-1, keepdims=True); x = lum + (x - lum) * spec['sat']
+x = np.clip(x, 0, 1)
 def save(arr, suffix):
     Image.fromarray((arr * 255).astype(np.uint8)).resize((size, size), Image.LANCZOS).save(os.path.join(outdir, name + suffix), quality=spec.get('q', 86), optimize=True, progressive=True)
 save(x, '.jpg')

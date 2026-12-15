@@ -1,0 +1,25 @@
+{
+ "cut": {
+  "ty": 0.134,
+  "x0": -0.127,
+  "x1": 0.127,
+  "z0": -0.17,
+  "gz": 0.07,
+  "gx": 0.03,
+  "gy": 0.19,
+  "turretTop": 0.393,
+  "capFromTurret": true,
+  "capHull": 0.85
+ },
+ "adjust": {
+  "gunLevel": true,
+  "hullWiden": 0.9,
+  "turretWiden": 0.66,
+  "hullZ": [
+   -0.36,
+   0.12
+  ],
+  "turretZ": 0.0,
+  "gunThick": 1.5
+ }
+}

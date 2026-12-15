@@ -5,8 +5,9 @@ import { turretPivot, muzzlePos } from './sim/world.js';
 import { DEG, dirFromYawPitch, clamp } from './sim/math.js';
 import { makeVehicleMesh, addBossParts, makeDroneMesh, makePickupMesh } from './models.js';
 import { requestAllModels, onModelReady, makeModelVehicle, makeModelSubTurret } from './modelassets.js';
+import { buildSky, buildGround, buildDunes, buildRocks, buildSkyline, buildWalls, buildDebris, applyTile } from './scenery.js';
 
-const SKY = 0xe6c8a2;      // 컨셉 그림의 따뜻한 오후 하늘
+const SKY = CONFIG.look.sky.horizon;      // 지평선·안개 색 (컨셉 그림의 따뜻한 오후 하늘)
 const SKY_COLOR = new THREE.Color(SKY);
 const IS_TOUCH = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 
@@ -31,7 +32,7 @@ export function createRenderer(canvas, world) {
   renderer.toneMappingExposure = 1.05;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(SKY);
+  scene.background = new THREE.Color(SKY);       // 하늘 그림을 그리기 전·못 그릴 때의 바탕색
   scene.fog = new THREE.Fog(SKY, world.mode === 'waves' ? 90 : 110, world.mode === 'waves' ? 300 : 360);
 
   const camera = new THREE.PerspectiveCamera(CONFIG.camera.fov, 1, 0.1, 900);
@@ -49,10 +50,14 @@ export function createRenderer(canvas, world) {
   const SUN_OFF = new THREE.Vector3(55, 95, -35);
 
   const aniso = Math.min(IS_TOUCH ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
+  requestAllModels();        // 탱크·배경 모델을 배경에서 받기 시작 (받는 대로 바뀐다)
+  buildSky(scene, SUN_OFF);
   buildGround(scene, aniso);
   if (world.mode === 'range') buildRangeMarks(scene);
-  else { buildRoads(scene, world.roads, aniso); buildSkyline(scene); }
-  buildBorder(scene, world.half);
+  else buildRoads(scene, world.roads, aniso);
+  buildSkyline(scene, world.half - CONFIG.world.mapHalf);
+  buildDunes(scene, world.half, aniso);
+  buildDebris(scene, world);
 
   const tmpO = new THREE.Object3D();
   const hideM = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -70,17 +75,7 @@ export function createRenderer(canvas, world) {
   crateInst.castShadow = crateInst.receiveShadow = true;
   scene.add(crateInst);
 
-  {
-    const geo = new THREE.IcosahedronGeometry(1, 1);
-    const mat = new THREE.MeshStandardMaterial({ color: 0x8c7b66, roughness: 1, flatShading: true });
-    const inst = new THREE.InstancedMesh(geo, mat, Math.max(1, world.rocks.length));
-    world.rocks.forEach((r, i) => {
-      tmpO.position.set(r.x, r.y, r.z); tmpO.scale.set(r.r, r.r * 0.85, r.r * 1.05);
-      tmpO.rotation.set(i * 0.7, i * 1.3, i * 0.4); tmpO.updateMatrix(); inst.setMatrixAt(i, tmpO.matrix);
-    });
-    inst.castShadow = inst.receiveShadow = true;
-    scene.add(inst);
-  }
+  buildRocks(scene, world.rocks);
 
   // ── 탱크 · 대전차포 · 드론 · 보급 상자 (생기고 사라짐) ──
   const views = new Map();       // 탱크 id → view
@@ -121,7 +116,6 @@ export function createRenderer(canvas, world) {
     for (const [m] of v.tints || [[v.mat]]) m.dispose();
     views.delete(id);
   }
-  requestAllModels();
   onModelReady((name) => { for (const [id, v] of views) if (v.waiting === name) dropView(id); });
 
   // ── 포탄 · 예광탄 ──
@@ -484,19 +478,6 @@ export function createRenderer(canvas, world) {
   return { renderer, scene, camera, updateCamera, onEvent, sync, render, setSightMode, resize, fx };
 }
 
-// 타일 텍스처: 다 받아지면 재질에 붙인다 (받기 전·실패 시에는 비슷한 단색으로 보인다)
-const texLoader = new THREE.TextureLoader();
-function applyTile(mat, url, repeat, aniso) {
-  texLoader.load(url, (tex) => {
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(repeat, repeat);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = aniso;
-    mat.map = tex; mat.color.setHex(0xffffff); mat.needsUpdate = true;
-  }, undefined, () => { /* 못 받으면 단색 그대로 */ });
-}
-
-// 여러 도형을 하나로 (position · normal · uv 만) — 그리기 호출 줄이기
 function joinGeos(list) {
   const pos = [], nor = [], uv = [];
   for (const src of list) {
@@ -517,15 +498,6 @@ function flatRect(x, y, z, w, l, yaw = 0, tile = 0) {
   return g;
 }
 
-function buildGround(scene, aniso) {
-  const G = CONFIG.look.ground, size = 900;
-  const mat = new THREE.MeshStandardMaterial({ color: G.color, roughness: 1 });
-  applyTile(mat, G.url, size / G.tile, aniso);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2), mat);
-  ground.receiveShadow = true;
-  scene.add(ground);
-}
-
 function buildRoads(scene, roads, aniso) {
   const Rd = CONFIG.look.road;
   const mat = new THREE.MeshStandardMaterial({ color: Rd.color, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 });
@@ -542,58 +514,6 @@ function buildRoads(scene, roads, aniso) {
   scene.add(new THREE.Mesh(joinGeos(dashes), new THREE.MeshBasicMaterial({ color: 0xe6dcc6, transparent: true, opacity: 0.5, polygonOffset: true, polygonOffsetFactor: -2 })));
 }
 
-// 벽 전체를 한 덩어리로. 반환: hide(id) 부서진 벽 지우기, tint(id, key, k) 손상된 벽 어둡게
-function buildWalls(scene, list, aniso) {
-  const Wl = CONFIG.look.wall, N = 36;
-  const mat = new THREE.MeshStandardMaterial({ color: Wl.color, roughness: 0.95, vertexColors: true });
-  applyTile(mat, Wl.url, 1, aniso);
-  const base = new THREE.BoxGeometry(1, 1, 1).toNonIndexed();
-  const pos = new Float32Array(list.length * N * 3), nor = new Float32Array(list.length * N * 3);
-  const uv = new Float32Array(list.length * N * 2), col = new Float32Array(list.length * N * 3).fill(1);
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), n = new THREE.Vector3();
-  const index = new Map(), seenHp = new Map();
-  list.forEach((w, k) => {
-    index.set(w.id, k);
-    const sx = w.hw * 2, sy = w.hh * 2, sz = w.hl * 2;
-    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), w.yaw);
-    m.compose(new THREE.Vector3(w.x, w.y, w.z), q, new THREE.Vector3(sx, sy, sz));
-    const off = (w.x * 0.37 + w.z * 0.61) % 1;       // 벽마다 무늬 시작 위치를 다르게
-    for (let i = 0; i < N; i++) {
-      v.fromBufferAttribute(base.attributes.position, i).applyMatrix4(m);
-      n.fromBufferAttribute(base.attributes.normal, i);
-      const face = Math.floor(i / 6);                // 0·1 = ±x(옆면), 2·3 = ±y(윗·아랫면), 4·5 = ±z(앞·뒷면)
-      const us = face < 2 ? sz : sx, vs = face === 2 || face === 3 ? sz : sy;
-      const o = (k * N + i);
-      uv[o * 2] = base.attributes.uv.getX(i) * us / Wl.tile + off; uv[o * 2 + 1] = base.attributes.uv.getY(i) * vs / Wl.tile;
-      n.applyQuaternion(q);
-      pos[o * 3] = v.x; pos[o * 3 + 1] = v.y; pos[o * 3 + 2] = v.z;
-      nor[o * 3] = n.x; nor[o * 3 + 1] = n.y; nor[o * 3 + 2] = n.z;
-    }
-  });
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;
-  scene.add(mesh);
-  return {
-    hide(id) {
-      const k = index.get(id); if (k == null) return;
-      for (let i = k * N; i < (k + 1) * N; i++) geo.attributes.position.setXYZ(i, 0, -9, 0);
-      geo.attributes.position.needsUpdate = true;
-    },
-    tint(id, key, c) {
-      if (seenHp.get(id) === key) return;
-      seenHp.set(id, key);
-      const k = index.get(id); if (k == null) return;
-      for (let i = k * N; i < (k + 1) * N; i++) geo.attributes.color.setXYZ(i, c, c, c);
-      geo.attributes.color.needsUpdate = true;
-    },
-  };
-}
-
 // 나무 상자 무늬 (직접 그린다 — 테두리 틀 + X자 보강대)
 function crateTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 128;
@@ -605,25 +525,6 @@ function crateTexture() {
   x.strokeStyle = 'rgba(40,24,10,.55)'; x.lineWidth = 2; x.strokeRect(1, 1, 126, 126); x.strokeRect(16, 16, 96, 96);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   return t;
-}
-
-// 맵 밖 멀리 보이는 폐허 실루엣 (안개에 묻혀 보인다 — 화면에 깊이를 준다)
-function buildSkyline(scene) {
-  const S = CONFIG.look.skyline;
-  const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0xc09a6e, roughness: 1 }), S.count);
-  const o = new THREE.Object3D();
-  let s = 4242;
-  const rnd = () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
-  for (let i = 0; i < S.count; i++) {
-    const a = (i + rnd() * 0.7) / S.count * Math.PI * 2, d = S.near + rnd() * (S.far - S.near);
-    const tower = rnd() < 0.18;
-    const w = tower ? 5 + rnd() * 3 : 12 + rnd() * 22, h = tower ? 22 + rnd() * 14 : 6 + rnd() * 13;
-    o.position.set(Math.sin(a) * d, h / 2 - 1, Math.cos(a) * d);
-    o.rotation.y = a + (rnd() - 0.5) * 0.6;
-    o.scale.set(w, h, tower ? w : 8 + rnd() * 10);
-    o.updateMatrix(); inst.setMatrixAt(i, o.matrix);
-  }
-  scene.add(inst);
 }
 
 function labelSprite(text, scale = 6) {
@@ -651,23 +552,6 @@ function buildRangeMarks(scene) {
       scene.add(sp);
     }
   }
-}
-
-function buildBorder(scene, H) {
-  const geo = new THREE.SphereGeometry(1, 10, 6);
-  const mat = new THREE.MeshStandardMaterial({ color: 0xd2a672, roughness: 1, flatShading: true });
-  const pts = [];
-  for (let a = -H; a <= H; a += 14) pts.push([a, -H - 8], [a, H + 8], [-H - 8, a], [H + 8, a]);
-  const inst = new THREE.InstancedMesh(geo, mat, pts.length);
-  const o = new THREE.Object3D();
-  pts.forEach(([x, z], i) => {
-    o.position.set(x, -1, z);
-    o.scale.set(9 + (i % 3) * 2, 4 + (i % 4), 9 + (i % 5));
-    o.rotation.y = i;
-    o.updateMatrix(); inst.setMatrixAt(i, o.matrix);
-  });
-  inst.receiveShadow = true;
-  scene.add(inst);
 }
 
 // ── 파티클 풀: 불꽃(가산·부드러운 원) / 연기(부드러운 원) / 파편(작은 돌) ──

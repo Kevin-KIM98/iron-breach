@@ -11,11 +11,14 @@ import { modelFit } from '../../js/modelformat.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const out = resolve(here, '../../models');
-const names = process.argv.length > 2 ? process.argv.slice(2) : CONFIG.look.models.names;
+const M = CONFIG.look.models;
+const names = process.argv.length > 2 ? process.argv.slice(2) : [...M.names, ...M.props];
 const tmp = mkdtempSync(join(tmpdir(), 'ib-models-'));
 for (const name of names) {
   const spec = JSON.parse(readFileSync(join(here, 'specs', name + '.json'), 'utf8'));
-  const full = { name, glb: join(here, 'src', name + '.glb'), cut: spec.cut, fit: modelFit(CONFIG, name), texSize: CONFIG.look.models.texSize };
+  // 차량(names)은 차체·포탑·포신으로 잘라 판정 상자에 맞추고, 배경 소품(props)은 통째로 쓴다
+  const full = { name, glb: join(here, 'src', name + '.glb'), texSize: spec.texSize || M.texSize, ...(spec.tex || {}) };   // tex: { bright, gamma, sat }
+  if (M.names.includes(name)) Object.assign(full, { cut: spec.cut, adjust: spec.adjust || {}, fit: modelFit(CONFIG, name) });
   const file = join(tmp, name + '.json');
   writeFileSync(file, JSON.stringify(full));
   console.log('──', name);

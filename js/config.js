@@ -95,16 +95,34 @@ export const CONFIG = {
     ground: { url: 'textures/sand.jpg', tile: 12, color: 0xd8ac76 },
     road: { url: 'textures/road.jpg', tile: 10, color: 0x796d61 },
     wall: { url: 'textures/wall.jpg', tile: 5, color: 0xba9d7b },
-    skyline: { count: 46, near: 150, far: 215 },    // 맵 밖 멀리 보이는 폐허 실루엣 (웨이브 맵)
+    skyline: { count: 46, near: 150, far: 215,      // 맵 밖 멀리 보이는 폐허 실루엣 (웨이브 맵)
+      ruins: 10, ruinMinH: 13, ruinMaxH: 24, ruinSink: 0.45, ruinColor: 0xf2e4d0,   // 그중 가까운 10채는 폐허 건물 모델 (높이 m · 땅에 묻히는 비율 · 색 곱)
+      // 나머지는 창문 무늬를 입힌 상자 건물: 벽 색 · 무늬 한 장의 크기(m) · 한 장의 창문 줄 수 · 칸마다 낮아지는 비율 · 아래쪽 어둡기 · 탑 높이
+      boxColor: 0xc4a47c, boxTile: 9, boxWindows: 2, boxDrop: 0.5, boxBaseShade: 0.7, towerMinH: 16, towerMaxH: 26 },
+    // 하늘 (불러올 그림 없이 기기에서 한 번 그린다). horizon 은 안개 색과 같아야 먼 물체가 자연스럽게 묻힌다
+    sky: { w: 1024, h: 512, horizon: 0xe6c8a2, mid: 0xdcc9b4, zenith: 0x8fa9c4, sun: 0xfff2d2, cloud: 0xfff4e4, cloudShade: 0xc9b6a6,
+      cloudScale: 1.6, cloudCover: 0.5, cloudAmount: 0.8, sunGlow: 0.45 },
+    // 땅·언덕·잔돌·그을음·벽 모양 (전부 장식 — 충돌·판정과 무관)
+    scenery: {
+      groundSeg: 48, groundVar: 0.12,                 // 땅 밝기 얼룩 (타일 무늬가 반복돼 보이지 않게)
+      dunes: { step: 14, far: 26, segW: 14, segH: 5, minR: 10, maxR: 19, minH: 3, maxH: 8, color: 0xdcb07c, tile: 3 },
+      pebbles: 240, pebbleMin: 0.1, pebbleMax: 0.42, rubblePerWall: 5,
+      scorch: 16, scorchMin: 3, scorchMax: 7.5, scorchOpacity: 0.34,
+      wallSeg: 1.3, wallDrop: 0.4, wallEndDrop: 0.35, wallBaseShade: 0.72,   // 벽 윗선이 들쭉날쭉 (판정 상자에서 최대 0.75m 낮아짐)
+      rockColor: 0xfff0dc,
+    },
     // 실사풍 3D 모델 (models/ 폴더, tools/models/build.mjs 로 만든다). 못 불러오면 코드 조립 모델(js/models.js)로 그린다
     models: {
-      dir: 'models/', names: ['light', 'medium', 'heavy', 'boss'], texSize: 1024,
+      dir: 'models/', names: ['light', 'medium', 'heavy', 'boss', 'atgun'], texSize: 1024,
+      props: ['rock', 'ruin'],                        // 배경 소품 (바위 · 멀리 보이는 폐허 건물)
+      // 판정 없는 장식이 상자 뒤로 더 나와도 되는 길이(m): 대전차포의 뒤로 뻗은 다리(차체) · 포 뒷부분(포탑)
+      decor: { atgun: { hullRear: 0.75, turretRear: 0.55 } },
       roughness: 0.82, metalness: 0.08,
-      maxBytes: 2500000,                              // 모델 파일 전체(받는 양) 상한
+      maxBytes: 3000000,                              // 모델 파일 전체(받는 양) 상한
       // 적·표적은 같은 모델을 색만 바꿔 쓴다: 채도(sat)·색 곱(tint)·밝기(gain)
       enemy: { sat: 0.18, tint: [0.94, 0.99, 1.06], gain: 1.12 },
       // 종류별 색 곱 (내 탱크·보스는 원래 색 그대로). bossSub = 보스 보조 포탑
-      color: { player: 0xffffff, target: 0xe6c48e, scout: 0xffffff, main: 0xd8dce0, heavy: 0xb4b9bf, boss: 0xffffff, bossSub: 0xb08a80 },
+      color: { player: 0xffffff, target: 0xe6c48e, scout: 0xffffff, main: 0xd8dce0, heavy: 0xb4b9bf, atgun: 0xcfc9b4, boss: 0xffffff, bossSub: 0xb08a80 },
       wreck: 0x6e6862,                                // 격파된 실사풍 모델에 곱하는 그을음 색
       subModel: 'light',                              // 보스 보조 포탑으로 줄여 쓰는 모델
     },
@@ -118,6 +136,7 @@ export const CONFIG = {
   },
 
   perf: { maxParticles: 300, trackMarks: 200, maxTracers: 60, maxCalls: 250, maxTriangles: 400000, tankTriangles: 9000, modelOverhang: 0.4,
+    propTriangles: 4000, sceneryTriangles: 110000,   // 배경 소품 1개 · 배경 전체(땅·언덕·바위·폐허·벽·잔돌)의 삼각형 상한
     fpsInterval: 0.5, fpsWarn: 30 },   // ?fps 표시: 0.5초마다 갱신, 30 아래면 주황색
 
   // ── M2: 적 ─────────────────────────────────────────────

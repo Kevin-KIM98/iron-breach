@@ -1123,11 +1123,13 @@ console.log('\n[실사풍 3D 모델 (models/) — 파일이 온전하고 판정�
       && p.nor.every((v) => Math.abs(v) <= 1.001) && p.uv.every((v) => v >= 0 && v <= 1));
     const hb = partBounds(parts.hull), tb = partBounds(parts.turret), gb = partBounds(parts.gun);
     const top = h.y + h.h / 2;
-    const hullOk = Math.abs(hb.max[0] - h.w / 2) <= over && Math.abs(hb.min[0] + h.w / 2) <= over && Math.abs(hb.max[2] - h.l / 2) <= over && Math.abs(hb.min[2] + h.l / 2) <= over
+    // 장식(판정 없음)이 뒤로 더 나와도 되는 길이: 대전차포의 다리·포 뒷부분만 (config.look.models.decor). 나머지 면은 똑같이 ${over}m
+    const dec = (M.decor || {})[name] || {}, rearOk = (min, half, extra = 0) => min + half >= -(over + extra) && min + half <= over;
+    const hullOk = Math.abs(hb.max[0] - h.w / 2) <= over && Math.abs(hb.min[0] + h.w / 2) <= over && Math.abs(hb.max[2] - h.l / 2) <= over && rearOk(hb.min[2], h.l / 2, dec.hullRear)
       && Math.abs(hb.min[1]) < 0.01 && Math.abs(hb.max[1] - top) <= over;
-    const turOk = Math.abs(tb.max[0] - tu.w / 2) <= over && Math.abs(tb.min[0] + tu.w / 2) <= over && Math.abs(tb.max[2] - tu.l / 2) <= over && Math.abs(tb.min[2] + tu.l / 2) <= over
+    const turOk = Math.abs(tb.max[0] - tu.w / 2) <= over && Math.abs(tb.min[0] + tu.w / 2) <= over && Math.abs(tb.max[2] - tu.l / 2) <= over && rearOk(tb.min[2], tu.l / 2, dec.turretRear)
       && Math.abs(tb.max[1] - tu.h / 2) <= over && Math.abs(tb.min[1] + tu.h / 2) <= over;
-    check(`${name}: 삼각형 ${n}개 ≤ ${CONFIG.perf.tankTriangles}, 자료가 온전하고 차체·포탑이 판정 상자와 ${over}m 안에서 맞는다`,
+    check(`${name}: 삼각형 ${n}개 ≤ ${CONFIG.perf.tankTriangles}, 자료가 온전하고 차체·포탑이 판정 상자와 ${over}m 안에서 맞는다${dec.hullRear ? ' (뒤쪽 다리·포 뒷부분은 장식)' : ''}`,
       n > 1000 && n <= CONFIG.perf.tankTriangles && n === meta.tris && idxOk && hullOk && turOk,
       `tris ${n} idx ${idxOk} hull ${[...hb.min, ...hb.max].map((x) => x.toFixed(2))} turret ${[...tb.min, ...tb.max].map((x) => x.toFixed(2))}`);
     // 포신: 기울임 축에서 시작해 포구가 정확히 gunLength (sim 의 muzzlePos 와 같은 자리), 좌우·위아래로 치우치지 않는다
@@ -1135,12 +1137,31 @@ console.log('\n[실사풍 3D 모델 (models/) — 파일이 온전하고 판정�
       Math.abs(gb.max[2] - fit.gunLength) <= 0.05 && gb.min[2] < 0.6 && gb.min[2] > -0.6 && Math.abs(gb.max[0] + gb.min[0]) < 0.2 && gb.max[1] < 0.6 && gb.min[1] > -0.8,
       `gun ${[...gb.min, ...gb.max].map((x) => x.toFixed(2))} L ${fit.gunLength}`);
   }
-  check('모델 4종의 생김새가 서로 다르다', seen.size === M.names.length, [...seen].join(' '));
-  check(`받는 양(모델 파일 전체) ≤ ${(M.maxBytes / 1e6).toFixed(1)}MB`, bytes > 0 && bytes <= M.maxBytes, `${bytes}`);
+  check(`모델 ${M.names.length}종의 생김새가 서로 다르다`, seen.size === M.names.length, [...seen].join(' '));
+  check('장식 예외는 대전차포에만 있다 (탱크는 예외 없이 판정 상자에 맞춘다)', Object.keys(M.decor).join() === 'atgun' && M.decor.atgun.hullRear <= 0.8 && M.decor.atgun.turretRear <= 0.6);
+  // 배경 소품 (바위 · 폐허 건물): 한 덩어리, 바닥이 땅(y=0)에 닿고, 삼각형 상한 안
+  const propTris = {};
+  for (const name of M.props) {
+    const file = (ext) => new URL(name + ext, dir);
+    const have = ['.json', '.bin', '.jpg'].every((e) => existsSync(file(e)));
+    check(`배경 소품 ${name}: 모델 파일 3개(json·bin·jpg)가 있다`, have);
+    if (!have) continue;
+    bytes += ['.json', '.bin', '.jpg'].reduce((a, e) => a + statSync(file(e)).size, 0);
+    const meta = JSON.parse(readFileSync(file('.json'), 'utf8'));
+    const raw = readFileSync(file('.bin'));
+    const parts = decodeModel(meta, raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
+    const p = parts.hull, bb = partBounds(p);
+    propTris[name] = p.tris;
+    check(`배경 소품 ${name}: 한 덩어리 · 삼각형 ${p.tris}개 ≤ ${CONFIG.perf.propTriangles} · 바닥이 땅에 닿고 가로세로 약 1 (게임에서 크기를 곱해 쓴다)`,
+      Object.keys(parts).join() === 'hull' && p.tris > 200 && p.tris <= CONFIG.perf.propTriangles && p.idx.length === p.tris * 3 && Math.max(...p.idx) < p.pos.length / 3
+      && Math.abs(bb.min[1]) < 0.02 && bb.max[1] > 0.3 && Math.abs(bb.max[2] - bb.min[2] - 1) < 0.05 && bb.max[0] - bb.min[0] > 0.6 && bb.max[0] - bb.min[0] < 1.4,
+      `${[...bb.min, ...bb.max].map((x) => x.toFixed(2))}`);
+  }
+  check(`받는 양(탱크 모델 + 배경 소품 전체) ≤ ${(M.maxBytes / 1e6).toFixed(1)}MB`, bytes > 0 && bytes <= M.maxBytes, `${bytes}`);
   // 최악 장면(웨이브 15 보스: 적 16 + 내 탱크)을 전부 가장 무거운 모델로 쳐도 삼각형 상한의 절반 이하 (그림자까지 두 번 그려도 상한 안)
   check('실사풍 탱크 17대가 모두 가장 무거운 모델이어도 삼각형 상한의 절반 이하', maxTris * 17 <= CONFIG.perf.maxTriangles / 2, `${maxTris * 17}`);
-  check('모든 차체 종류(경·중형·중전차·보스)에 실사풍 모델이 있다',
-    [...Object.keys(CONFIG.tanks), ...['scout', 'main', 'heavy', 'boss'].map((k) => CONFIG.enemies[k].body)].every((b) => M.names.includes(b)) && M.names.includes(M.subModel));
+  check('모든 차체 종류(경·중형·중전차·보스·대전차포)에 실사풍 모델이 있다',
+    [...Object.keys(CONFIG.tanks), ...['scout', 'main', 'heavy', 'boss', 'atgun'].map((k) => CONFIG.enemies[k].body)].every((b) => M.names.includes(b)) && M.names.includes(M.subModel));
   // 파일이 깨졌으면 조용히 이상한 모양을 그리지 않고 거절한다 (→ 코드 조립 모델로 대신 그림)
   let rejected = 0;
   try { decodeModel({ v: 2, bytes: 8, parts: {} }, new ArrayBuffer(4)); } catch { rejected++; }
@@ -1151,7 +1172,56 @@ console.log('\n[실사풍 3D 모델 (models/) — 파일이 온전하고 판정�
   const spread = (i) => Math.max(px[i], px[i + 1], px[i + 2]) - Math.min(px[i], px[i + 1], px[i + 2]);
   check('적 색 바꾸기: 채도가 크게 줄고 검정은 검정, 넘치지 않고 투명도는 그대로', spread(0) < 20 && px[0] > 60 && px[4] === 0 && px[8] <= 255 && px[3] === 255 && px[11] === 200,
     [...px].join(','));
-  check('종류별 색 곱이 모두 정해져 있다', ['player', 'target', 'scout', 'main', 'heavy', 'boss', 'bossSub'].every((k) => Number.isFinite(M.color[k])));
+  check('종류별 색 곱이 모두 정해져 있다', ['player', 'target', 'scout', 'main', 'heavy', 'atgun', 'boss', 'bossSub'].every((k) => Number.isFinite(M.color[k])));
+
+  console.log('\n[배경 (js/scenery.js) — 화면 장식일 뿐 판정을 바꾸지 않고, 삼각형 상한 안]');
+  const SC = await import('../js/scenery.js');
+  const L = CONFIG.look, S = L.scenery, wv = createWorld({ mode: 'waves' }), rg = createWorld({ mode: 'range' });
+  // 벽: 윗선이 낮아질 뿐 판정 상자보다 높아지거나 길어지지 않는다
+  let wallOk = true, cols = 0, maxDrop = 0;
+  for (const w of [...wv.walls, ...rg.walls]) {
+    const cs = SC.wallColumns(w); cols += cs.length;
+    wallOk = wallOk && cs.length >= 2 && Math.abs(cs[0].x0 + w.hw) < 1e-9 && Math.abs(cs.at(-1).x1 - w.hw) < 1e-9
+      && cs.every((c, i) => c.drop >= 0 && c.drop <= S.wallDrop + S.wallEndDrop && c.drop < w.hh * 2 * 0.5 && (i === 0 || Math.abs(c.x0 - cs[i - 1].x1) < 1e-9));
+    maxDrop = Math.max(maxDrop, ...cs.map((c) => c.drop));
+  }
+  check(`벽 그림은 판정 상자를 벗어나지 않는다: 칸이 빈틈없이 이어지고 윗선만 최대 ${(S.wallDrop + S.wallEndDrop).toFixed(2)}m 낮아진다 (벽 높이의 절반 미만)`, wallOk && maxDrop > 0.1, `cols ${cols} maxDrop ${maxDrop.toFixed(2)}`);
+  check('같은 벽은 볼 때마다 같은 모양이다 (난수가 고정돼 있다)', JSON.stringify(SC.wallColumns(wv.walls[0])) === JSON.stringify(SC.wallColumns(wv.walls[0])));
+  // 잔돌: 정한 수만큼, 맵 안에, 길 위는 피해서
+  const peb = SC.pebbleSpots(wv.half, wv.roads);
+  const onRoad = (p) => wv.roads.some(([rx, rz, w, l]) => Math.abs(p.x - rx) < w / 2 && Math.abs(p.z - rz) < l / 2);
+  check(`잔돌 ${S.pebbles}개가 맵 안에 깔리고 길 위에는 없다 (크기 ${S.pebbleMin}~${S.pebbleMax}m: 밟고 지나가는 장식)`,
+    peb.length === S.pebbles && peb.every((p) => Math.abs(p.x) <= wv.half && Math.abs(p.z) <= wv.half && !onRoad(p) && p.size >= S.pebbleMin && p.size <= S.pebbleMax) && S.pebbleMax < 0.5);
+  // 언덕·먼 건물은 전부 맵 밖 (갈 수 없는 곳)
+  const far0 = wv.half - CONFIG.world.mapHalf, dunes = SC.duneSpots(wv.half), sky = SC.skylineSpots(far0), ruins = SC.ruinSpots(sky);
+  check('모래 언덕은 전부 맵 가장자리 바깥에 있다', dunes.length > 40 && dunes.every((d) => Math.max(Math.abs(d.x), Math.abs(d.z)) >= wv.half + 4), `${dunes.length}`);
+  check(`먼 건물 ${L.skyline.count}채는 전부 맵 밖 멀리(가장자리에서 40m 넘게) 있고, 그중 가까운 ${L.skyline.ruins}채(탑 제외)가 폐허 모델`,
+    sky.length === L.skyline.count && sky.every((s) => s.d >= far0 + L.skyline.near && s.d <= far0 + L.skyline.far + 1 && s.d > wv.half + 40) && ruins.size === L.skyline.ruins && [...ruins].every((i) => !sky[i].tower));
+  const bp = sky.map(SC.buildingParts);
+  check('상자 건물은 칸마다 높이가 다른 무너진 윤곽이고, 원래 높이를 넘지 않는다',
+    bp.every((ps, i) => ps.length >= 2 && ps.some((p) => Math.abs(p.h - sky[i].h) < 1e-9) && ps.every((p) => p.h <= sky[i].h + 1e-9 && p.h >= sky[i].h * (1 - L.skyline.boxDrop) - 1e-9))
+    && bp.some((ps) => new Set(ps.map((p) => p.h.toFixed(2))).size > 1));
+  // 하늘: 지평선은 안개 색과 같아 먼 물체가 자연스럽게 묻히고, 위로 갈수록 푸르다
+  const flat = () => 0, sun = [0.5, 0.6, 0.62], hex = (h) => [(h >> 16) & 255, (h >> 8) & 255, h & 255];
+  const horizon = SC.skyPixel([-0.8, 0, -0.6], sun, flat), zenith = SC.skyPixel([0, 1, 0], sun, flat), fogC = hex(L.sky.horizon);
+  check('하늘: 지평선(해 반대쪽)은 안개 색과 거의 같고, 꼭대기는 더 푸르다',
+    horizon.every((v, i) => Math.abs(v - fogC[i]) <= 12) && zenith[2] - zenith[0] > horizon[2] - horizon[0] + 20,
+    `horizon ${horizon.map(Math.round)} fog ${fogC} zenith ${zenith.map(Math.round)}`);
+  const cloudy = SC.skyPixel([0.3, 0.5, -0.8], sun, () => 1), clear = SC.skyPixel([0.3, 0.5, -0.8], sun, () => 0);
+  check('하늘: 구름이 낀 곳은 맑은 곳과 색이 다르고, 모든 값이 0~255 안', cloudy.some((v, i) => Math.abs(v - clear[i]) > 8) && [...cloudy, ...clear, ...zenith, ...horizon].every((v) => v >= 0 && v <= 255));
+  // 삼각형: 배경을 하나도 가리지 않고 전부 그린다고 쳐도 상한 안 (언덕 반구 = 가로칸×세로칸×2 − 가로칸, 잔돌 20면체 = 20, 그림자용 돌 = 80)
+  const tri = (world) => {
+    const D = S.dunes, boxes = sky.filter((_, i) => !ruins.has(i)).map(SC.buildingParts).reduce((a, ps) => a + ps.length * 10, 0);
+    return S.groundSeg * S.groundSeg * 2 + SC.duneSpots(world.half).length * (D.segW * D.segH * 2 - D.segW)
+      + (S.pebbles + world.walls.length * S.rubblePerWall) * 20 + S.scorch * 2
+      + world.walls.reduce((a, w) => a + SC.wallColumns(w).length * 12, 0)
+      + world.rocks.length * ((propTris.rock || 0) + 80 * 2) + L.skyline.ruins * (propTris.ruin || 0) + boxes;
+  };
+  const tw = tri(wv), tr = tri(rg);
+  check(`배경 삼각형: 웨이브 맵 ${tw} · 사격장 ${tr} ≤ ${CONFIG.perf.sceneryTriangles}`, tw > 20000 && tw <= CONFIG.perf.sceneryTriangles && tr <= CONFIG.perf.sceneryTriangles);
+  check('배경 전부 + 가장 무거운 탱크 17대를 그려도 삼각형 상한 안', CONFIG.perf.sceneryTriangles + maxTris * 17 <= CONFIG.perf.maxTriangles, `${CONFIG.perf.sceneryTriangles + maxTris * 17}`);
+  check('배경 숫자가 config.look 에 있다 (sky · scenery · skyline)',
+    [L.sky.w, L.sky.h, L.sky.cloudCover, S.groundSeg, S.dunes.step, S.pebbles, S.scorch, S.wallSeg, L.skyline.ruins, L.skyline.boxTile, L.skyline.towerMaxH].every(Number.isFinite));
 }
 
 console.log('\n[M4 성능 표시 (?fps)]');

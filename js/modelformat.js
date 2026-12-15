@@ -6,7 +6,7 @@
 
 // 모델 이름 → 그 모델이 맞춰야 하는 판정 상자 (config 에서 꺼낸다)
 export function modelFit(CONFIG, name) {
-  const b = name === 'boss' ? CONFIG.bossBody : CONFIG.tanks[name];
+  const b = name === 'boss' ? CONFIG.bossBody : name === 'atgun' ? CONFIG.atgunBody : CONFIG.tanks[name];
   return { hull: b.hull, turret: b.turret, gunLength: b.gunLength };
 }
 

@@ -35,7 +35,7 @@ function loadImage(url) {
 // 모델 하나를 받기 시작한다 (이미 받았거나 받는 중이면 아무 일도 안 한다)
 export function requestModel(name) {
   if (assets.has(name)) return;
-  const a = { status: 'loading', geo: null, image: null, tex: {}, tris: 0 };
+  const a = { status: 'loading', geo: null, box: null, image: null, tex: {}, tris: 0 };
   assets.set(name, a);
   const dir = CONFIG.look.models.dir;
   (async () => {
@@ -45,7 +45,8 @@ export function requestModel(name) {
       loadImage(dir + meta.map),
     ]);
     const parts = decodeModel(meta, buf);
-    a.geo = { hull: geometry(parts.hull), turret: geometry(parts.turret), gun: geometry(parts.gun) };
+    a.geo = Object.fromEntries(Object.entries(parts).map(([k, part]) => [k, geometry(part)]));      // 차량: hull·turret·gun, 배경 소품: hull 하나
+    a.box = meta.parts.hull;
     a.image = image;
     a.tris = meta.tris;
     a.status = 'ready';
@@ -53,7 +54,14 @@ export function requestModel(name) {
   })().catch((e) => { a.status = 'failed'; console.warn('[IRON BREACH] 3D 모델을 쓰지 못해 기본 모델로 그립니다:', name, e.message); });
 }
 
-export function requestAllModels() { for (const n of CONFIG.look.models.names) requestModel(n); }
+export function requestAllModels() { for (const n of [...CONFIG.look.models.names, ...CONFIG.look.models.props]) requestModel(n); }
+
+// 배경 소품(바위·폐허 건물): 준비됐으면 { geo, map, min, max } (min·max = 도형 크기), 아니면 null
+export function getProp(name) {
+  const a = assets.get(name);
+  if (!a || a.status !== 'ready') return null;
+  return { geo: a.geo.hull, map: textureFor(a, 'own'), min: a.box.min, max: a.box.max };
+}
 
 // 색 지도: 원래 색('own') 또는 적 색('enemy' — 불러온 그림의 채도·색을 바꿔 한 번만 만든다)
 function textureFor(a, variant) {
