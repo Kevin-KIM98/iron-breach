@@ -48,11 +48,14 @@ export function cuesFor(ev, L) {
     case 'explosion': return at('explosion');
     case 'destroyed':
       if (ev.id === L.playerId) return ui('destroyed');
-      return ev.enemyType === 'boss' ? ui('bossDown') : at('destroyed', A.feedbackMin);
+      if (ev.enemyType === 'boss') return ui('bossDown');
+      if (ev.kind === 'ally') return [...at('destroyed'), ...ui('allyDown', 0.8)];          // 아군을 잃었다
+      // 내가 격파: 멀어도 들리는 폭발 + 격파 확인음. 아군이 격파한 것은 거리만큼만
+      return ev.byPlayer ? [...at('destroyed', A.feedbackMin), ...ui('kill', 0.9)] : at('destroyed');
     case 'droneDown': return at('pop', A.feedbackMin);
     case 'droneArm': return at('arm', A.feedbackMin);
     case 'broken': return at(ev.kind === 'wall' ? 'crumble' : 'crate');
-    case 'atWarn': return ui('warn');
+    case 'atWarn': return ev.target == null || ev.target === L.playerId ? ui('warn') : [];   // 아군을 겨누는 경고는 울리지 않는다
     case 'pickup': return ui('pickup');
     case 'scrapGet': return ui('coin');
     case 'bought': return ui('buy');
@@ -62,16 +65,35 @@ export function cuesFor(ev, L) {
     case 'unlock': return ui('unlock');
     case 'ammo': return ui('click');
     case 'overheat': return ui('hiss');
-    case 'waveStart': return ui(ev.boss ? 'alarm' : 'horn');
-    case 'waveClear': return ui('clear');
+    case 'missionStart': return ui('horn');
+    case 'deployed': return ui('place');
+    case 'undeployed': return ui('click');
+    case 'deployDenied': case 'cmdDenied': return ui('deny');
+    case 'order': return ui('order');
+    case 'focus': return ui('focus');
+    case 'support': return ui('radio');
+    case 'reconOn': return ui('ping');
+    case 'captureStart': return ui('capture');
+    case 'captured': return ui('clear');
     case 'gameOver': return ui(ev.won ? 'win' : 'lose');
-    default: return [];    // spawn · scrapDrop · splash · mgImpact · respawn · removed · atCancel · droneBoom(→ explosion 이 따로 온다)
+    default: return [];    // spawn · allySpawn · scrapDrop · splash · mgImpact · respawn · removed · atCancel · reconOff · droneBoom(→ explosion 이 따로 온다)
   }
+}
+
+// 사건 → 폰 진동 (없으면 0). 숫자는 config.audio.vibrate
+export function vibrateFor(ev, L) {
+  const V = CONFIG.audio.vibrate;
+  if (ev.type === 'fire' && ev.player) return V.fire;
+  if (ev.type === 'playerHit' && ev.dmg > 0) return V.hit;
+  if (ev.type === 'destroyed' && ev.byPlayer && ev.kind !== 'ally' && ev.id !== L.playerId) return V.kill;
+  if (ev.type === 'hit' && ev.byPlayer) return V.hitEnemy;
+  return 0;
 }
 
 // 이 표에 나오는 모든 효과음 이름 (audio.js 가 전부 만들 수 있어야 한다)
 export const CUES = [
   'fire', 'fireFar', 'fireSmall', 'mg', 'clang', 'clangBig', 'crit', 'ricochet', 'hurt', 'tick', 'thud', 'explosion',
   'destroyed', 'bossDown', 'pop', 'arm', 'crumble', 'crate', 'warn', 'pickup', 'coin', 'buy', 'deny', 'swap', 'unlock',
-  'click', 'hiss', 'horn', 'alarm', 'clear', 'win', 'lose', 'reload',
+  'click', 'hiss', 'horn', 'clear', 'win', 'lose', 'reload',
+  'kill', 'allyDown', 'place', 'order', 'focus', 'radio', 'ping', 'capture',
 ];

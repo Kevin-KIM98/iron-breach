@@ -9,7 +9,7 @@ export function createInput(canvas, onActiveChange) {
   let dx = 0, dy = 0, wheel = 0;
   let mouseL = false, mouseR = false;
   let locked = false;          // PC: 마우스 잠김 / 폰: 게임 진행 중
-  let nextWaveTap = false;
+  let cmdTap = null;           // 지휘 버튼(폰): 'order' | 'focus' | 'recon' | 'strike'
 
   // ── 키보드 · 마우스 ──
   addEventListener('keydown', (e) => {
@@ -95,6 +95,14 @@ export function createInput(canvas, onActiveChange) {
     $('tAmmo').addEventListener('pointerdown', (e) => { e.preventDefault(); T.ammoTap = true; });
     $('tPause').addEventListener('pointerdown', (e) => { e.preventDefault(); setActive(false); });
   }
+  // 지휘·드론 버튼 (폰에서 누른다. PC 는 Q · F · 3 · 4)
+  for (const b of document.querySelectorAll('#cmdBtns [data-cmd]')) {
+    b.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      cmdTap = b.dataset.cmd;
+      b.classList.add('tap'); setTimeout(() => b.classList.remove('tap'), 160);
+    });
+  }
 
   function setActive(on) {
     locked = on;
@@ -144,7 +152,8 @@ export function createInput(canvas, onActiveChange) {
       freeLook: keys.has('ShiftLeft') || keys.has('ShiftRight'),
       ammoSelect: pressed.has('Digit1') ? 'AP' : pressed.has('Digit2') ? 'HE' : T.ammoTap ? 'toggle' : null,
       help: pressed.has('KeyH'),
-      nextWave: pressed.has('Enter') || pressed.has('NumpadEnter') || nextWaveTap,
+      enter: pressed.has('Enter') || pressed.has('NumpadEnter'),
+      cmd: pressed.has('KeyQ') ? 'order' : pressed.has('KeyF') ? 'focus' : pressed.has('Digit3') ? 'recon' : pressed.has('Digit4') ? 'strike' : cmdTap,
       shop: pressed.has('KeyB'),
       esc: pressed.has('Escape'),
       mute: pressed.has('KeyM'),
@@ -152,13 +161,12 @@ export function createInput(canvas, onActiveChange) {
     };
     dx = dy = wheel = 0;
     pressed.clear();
-    T.ammoTap = false; nextWaveTap = false;
+    T.ammoTap = false; cmdTap = null;
     return s;
   }
 
   return {
     poll, requestLock, release, clearHeld,
-    tapNextWave() { nextWaveTap = true; },
     get locked() { return locked; },
   };
 }

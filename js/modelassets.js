@@ -148,7 +148,7 @@ export function makeModelVehicle(name, cfg, key) {
   const a = assets.get(name);
   if (!a || a.status !== 'ready') return null;
   const M = CONFIG.look.models;
-  const own = key === 'player' || key === 'boss';
+  const own = key === 'player' || key === 'ally' || key === 'boss';
   const baseColor = M.color[key] ?? M.color.main;
   const mat = new THREE.MeshStandardMaterial({ map: textureFor(a, own ? 'own' : 'enemy'), roughness: M.roughness, metalness: M.metalness, color: baseColor });
   const mk = (geo) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; m.receiveShadow = true; return m; };

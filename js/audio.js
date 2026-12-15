@@ -1,6 +1,6 @@
 // 소리: WebAudio 로 직접 합성한다 (음원 파일 없음). 무슨 소리를 낼지는 sfxmap.js 가 정한다.
 import { CONFIG } from './config.js';
-import { cuesFor, distGain } from './sfxmap.js';
+import { cuesFor, vibrateFor, distGain } from './sfxmap.js';
 
 // ── 합성 부품 (ctx 는 실제 재생용·검수용 OfflineAudioContext 둘 다 된다) ──
 function makeNoise(ctx) {
@@ -128,16 +128,34 @@ export const RECIPES = {
   },
   hiss(K, t) { noise(K, t, { type: 'highpass', f0: 4000, dur: 0.8, peak: 0.28, attack: 0.02 }); },
   horn(K, t) { [196, 247, 294].forEach((f) => tone(K, t, { type: 'sawtooth', f0: f, dur: 0.8, peak: 0.13, attack: 0.08, lp: 1400 })); },
-  alarm(K, t) {
-    [0, 0.5, 1.0].forEach((d) => tone(K, t + d, { type: 'sawtooth', f0: 520, f1: 800, dur: 0.42, peak: 0.15, attack: 0.03, lp: 2000 }));
-    tone(K, t, { type: 'sawtooth', f0: 65, dur: 1.6, peak: 0.2, attack: 0.1, lp: 400 });
-  },
   clear(K, t) { notes(K, t, [523, 659, 784, 1047], { gap: 0.11, dur: 0.3, peak: 0.25 }); },
   win(K, t) {
     notes(K, t, [523, 659, 784, 1047, 784, 1047], { gap: 0.13, dur: 0.28, peak: 0.24 });
     [1319, 1047, 784].forEach((f) => tone(K, t + 0.8, { type: 'triangle', f0: f, dur: 1.2, peak: 0.18, attack: 0.02 }));
   },
   lose(K, t) { notes(K, t, [330, 262, 196, 147], { type: 'sawtooth', gap: 0.28, dur: 0.5, peak: 0.15, lp: 1100 }); },
+  // 격파 확인: 짧고 또렷한 두 음
+  kill(K, t) {
+    tone(K, t, { type: 'triangle', f0: 1320, f1: 1760, dur: 0.08, peak: 0.26, attack: 0.002 });
+    tone(K, t + 0.08, { f0: 1976, dur: 0.24, peak: 0.24, attack: 0.002 });
+  },
+  allyDown(K, t) { notes(K, t, [392, 311], { type: 'sawtooth', gap: 0.16, dur: 0.3, peak: 0.13, lp: 1200 }); },
+  place(K, t) {
+    tone(K, t, { type: 'triangle', f0: 300, f1: 200, dur: 0.12, peak: 0.3, attack: 0.003 });
+    noise(K, t, { type: 'bandpass', f0: 1200, q: 1, dur: 0.06, peak: 0.2, attack: 0.002 });
+  },
+  // 지휘 무전
+  order(K, t) { notes(K, t, [440, 587], { type: 'square', gap: 0.09, dur: 0.1, peak: 0.14, lp: 1800 }); },
+  focus(K, t) { beeps(K, t, 2, 0.1, 1320, 0.06, 0.26); },
+  radio(K, t) {
+    noise(K, t, { type: 'bandpass', f0: 1800, q: 1.5, dur: 0.12, peak: 0.16, attack: 0.005 });
+    notes(K, t + 0.1, [587, 784, 988], { type: 'square', gap: 0.07, dur: 0.1, peak: 0.13, lp: 2000 });
+  },
+  ping(K, t) {
+    tone(K, t, { f0: 1480, dur: 0.5, peak: 0.22, attack: 0.003 });
+    tone(K, t + 0.28, { f0: 1480, dur: 0.6, peak: 0.1, attack: 0.003 });
+  },
+  capture(K, t) { notes(K, t, [392, 523, 659], { gap: 0.12, dur: 0.3, peak: 0.22 }); },
   reload(K, t) {
     [0, 0.09].forEach((d) => noise(K, t + d, { type: 'bandpass', f0: 2600, q: 2, dur: 0.022, peak: 0.32, attack: 0.001 }));
     tone(K, t + 0.09, { f0: 170, f1: 110, dur: 0.07, peak: 0.32 });
@@ -233,8 +251,8 @@ export function createAudio({ muted = false } = {}) {
   // L: { x, z, yaw, playerId }
   function onEvent(ev, L) {
     for (const c of cuesFor(ev, L)) play(c.cue, c.vol, c.pan);
-    if (ev.type === 'fire' && ev.player) vibrate(A.vibrate.fire);
-    else if (ev.type === 'playerHit' && ev.dmg > 0) vibrate(A.vibrate.hit);
+    const v = vibrateFor(ev, L);
+    if (v) vibrate(v);
   }
 
   // 매 프레임: 엔진·궤도·드론 소리와 장전 완료음. active = 게임이 진행 중인가(일시정지·정비소가 아님)

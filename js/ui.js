@@ -1,7 +1,10 @@
 // 화면 위 표시 (HTML) — 시뮬레이션 상태를 읽어 갱신만 한다
 import * as THREE from '../vendor/three/three.module.js';
 import { CONFIG } from './config.js';
-import { shopItems, playerCfg, canShop, tankList } from './sim/shop.js';
+import { wrapAngle, clamp } from './sim/math.js';
+import { shopItems, playerCfg, tankList } from './sim/shop.js';
+import { deployPoints, enemiesLeft, alliesLeft } from './sim/mission.js';
+import { IS_TOUCH } from './input.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -13,8 +16,11 @@ export function createUI(world, handlers = {}) {
     ammoAP: $('ammoAP'), ammoHE: $('ammoHE'), heCount: $('heCount'), heat: $('heatFill'),
     shots: $('sShots'), hits: $('sHits'), acc: $('sAcc'), ric: $('sRic'), kills: $('sKills'), dmg: $('sDmg'),
     floaters: $('floaters'), bars: $('bars'), toast: $('toast'), radar: $('radar'),
-    mode: $('modeText'), scrap: $('scrap'), breakBtns: $('breakBtns'), banner: $('waveBanner'),
-    shop: $('shop'), shopItems: $('shopItems'), shopScrap: $('shopScrap'), shopTimer: $('shopTimer'), shopMsg: $('shopMsg'),
+    mode: $('modeText'), scrap: $('scrap'), banner: $('banner'),
+    shop: $('shop'), shopItems: $('shopItems'), shopCmd: $('shopCmd'), shopScrap: $('shopScrap'), shopMsg: $('shopMsg'),
+    capBar: $('capBar'), capFill: $('capFill'), capText: $('capText'), baseMark: $('baseMark'), baseDist: $('baseDist'),
+    hitMark: $('hitMark'), leadMark: $('leadMark'), lockMark: $('lockMark'),
+    cOrder: $('cOrder'), cFocus: $('cFocus'), cRecon: $('cRecon'), cStrike: $('cStrike'),
     bossBar: $('bossBar'), bossFill: $('bossFill'),
     shopTanks: $('shopTanks'), startTanks: $('startTanks'), tankName: $('tankName'),
     hitDirs: $('hitDirs'), dmgFlash: $('dmgFlash'),
@@ -24,14 +30,16 @@ export function createUI(world, handlers = {}) {
   const v = new THREE.Vector3();
   const floaters = [];
   const hitMarks = [];
-  let toastT = 0, bannerT = 0, flashA = 0;
+  let toastT = 0, bannerT = 0, flashA = 0, markT = 0;
+  const F = CONFIG.feel;
   const rctx = el.radar.getContext('2d');
   const barEls = new Map();
 
-  function barFor(o, label) {
+  function barFor(o, label, cls) {
     let b = barEls.get(o.id);
     if (!b) {
       const wrap = document.createElement('div');
+      if (cls) wrap.className = cls;
       wrap.innerHTML = '<div class="lbl"></div><div class="tb"><i></i></div>';
       wrap.querySelector('.lbl').textContent = label || '';
       el.bars.appendChild(wrap);
@@ -71,14 +79,14 @@ export function createUI(world, handlers = {}) {
     b.className = 'card';
     b.innerHTML = '<div class="t"><span></span><span class="pips"></span></div><div class="fx"></div><div class="price"></div>';
     b.addEventListener('click', () => handlers.onBuy && handlers.onBuy(it.key));
-    el.shopItems.appendChild(b);
+    (it.group === 'command' ? el.shopCmd : el.shopItems).appendChild(b);
     cards.set(it.key, { b, name: b.querySelector('.t span'), pips: b.querySelector('.pips'), fx: b.querySelector('.fx'), price: b.querySelector('.price') });
   }
   // 탱크 카드 (정비소와 시작 화면에 같은 것을 한 벌씩)
   const tankCards = [];
   const tankLabel = (t) => `${t.cls} 「${t.name}」`;
   function buildTankCards(host) {
-    if (!host || !world.wave) return;
+    if (!host || !world.mission) return;
     for (const t of tankList(world)) {
       const b = document.createElement('button');
       b.className = 'card tank';
@@ -96,7 +104,7 @@ export function createUI(world, handlers = {}) {
       const t = list.find((x) => x.key === c.key);
       setText(c.name, tankLabel(t));
       setText(c.fx, `체력 ${t.cfg.hp} · 피해 ${Math.round(t.cfg.damage)}\n장전 ${t.cfg.reload.toFixed(1)}초 · 속도 ${f1(t.cfg.maxSpeed)} m/s`);
-      setText(c.price, t.current ? '✔ 타는 중' : t.unlocked ? '바꿔 타기' : `🔒 웨이브 ${t.unlockWave} 클리어 시 해금`);
+      setText(c.price, t.current ? '✔ 타는 중' : t.unlocked ? '바꿔 타기' : `🔒 미션 ${t.unlockMission} 클리어 시 해금`);
       c.b.classList.toggle('cur', t.current);
       c.b.classList.toggle('lock', !t.unlocked);
       c.b.classList.toggle('off', !t.unlocked);
@@ -105,13 +113,19 @@ export function createUI(world, handlers = {}) {
     if (cur) setText(el.tankName, tankLabel(cur));
   }
 
-  const WHY = { closed: '전투 중에는 살 수 없습니다', max: '이미 최대 단계입니다', used: '수리는 웨이브당 1회입니다', full: '체력이 이미 가득합니다' };
+  const WHY = { closed: '전투 중에는 살 수 없습니다', max: '이미 최대 단계입니다' };
+  const pct = (v) => `${Math.round(v * 100)}%`;
   const f1 = (v) => (Math.round(v * 10) / 10).toString();
   function effectText(it) {
     const p = world.player, cur = p.cfg;
-    if (it.key === 'repair') return it.why === 'used' ? '이번 정비에 이미 수리함' : `체력 ${p.hp} → ${p.maxHp} (전부 회복)`;
-    if (it.key === 'he') return `고폭탄 ${p.heAmmo}발 → ${p.heAmmo + CONFIG.shop.he.amount}발`;
     const maxed = it.level >= it.max;
+    const C = CONFIG.command;
+    if (it.key === 'deploy') {
+      const now = world.mission ? deployPoints(world) : 0;
+      return maxed ? `이 미션 배치 포인트 ${now}` : `아군을 더 많이 배치\n이 미션 ${now} → ${now + C.deploy.points} 포인트`;
+    }
+    if (it.key === 'drone') return `정찰·자폭 드론 +${C.drone.charges}회씩\n(드론을 쓸 수 있는 미션에서)`;
+    if (it.key === 'ally') return maxed ? `아군 체력·피해 +${pct(C.ally.hp * it.level)}` : `아군 체력·피해 +${pct(C.ally.hp * it.level)} → +${pct(C.ally.hp * (it.level + 1))}`;
     const nx = maxed ? cur : playerCfg(world.tankKey, { ...world.upgrades, [it.key]: it.level + 1 });
     const arrow = (a, b, unit = '') => (maxed ? `${a}${unit}` : `${a} → ${b}${unit}`);
     switch (it.key) {
@@ -128,15 +142,13 @@ export function createUI(world, handlers = {}) {
       setText(c.name, it.name);
       setText(c.pips, it.max ? '●'.repeat(it.level) + '○'.repeat(it.max - it.level) : '');
       setText(c.fx, effectText(it));
-      const done = it.why === 'max' || it.why === 'used' || it.why === 'full';
-      setText(c.price, it.why === 'max' ? '최대 단계' : it.why === 'used' ? '다음 정비 시간에' : it.why === 'full' ? '수리 필요 없음' : `${it.cost} 스크랩`);
+      const done = it.why === 'max';
+      setText(c.price, done ? '최대 단계' : `${it.cost} 스크랩`);
       c.b.classList.toggle('off', !it.ok);
       c.b.classList.toggle('done', done);
     }
     setText(el.shopScrap, `스크랩 ${world.scrap}`);
     refreshTanks();
-    const w = world.wave;
-    setText(el.shopTimer, w ? `남은 정비 시간 ${Math.ceil(w.timer)}초 (여기서는 멈춤)` : '');
   }
   function shopMsg(text, cls) {
     el.shopMsg.textContent = text; el.shopMsg.className = `show ${cls}`; shopMsgT = 1.8;
@@ -148,11 +160,19 @@ export function createUI(world, handlers = {}) {
   }
 
   const FACE = { front: '정면', side: '측면', rear: '후면', top: '상부' };
+  const CMD_WHY = { locked: '이 미션에서는 쓸 수 없습니다', empty: '남은 횟수가 없습니다', cooldown: '아직 준비 중입니다', aim: '땅이나 적을 조준하고 누르세요', none: '조준한 곳에 적이 없습니다' };
+  // 조준점 명중 표시 (✕): 명중 = 흰색, 격파 = 크고 빨갛게
+  function mark(cls, time) {
+    if (cls === 'hit' && markT > 0 && el.hitMark.classList.contains('kill')) return;     // 격파 표시가 떠 있으면 덮지 않는다
+    el.hitMark.className = cls; markT = time;
+    el.hitMark.style.opacity = 1;
+  }
   function onEvent(ev) {
     const p = world.player;
     switch (ev.type) {
       case 'hit':
         if (!ev.byPlayer) break;
+        mark('hit', F.hitMark);
         if (ev.oneShot) break;                 // 한 방 격파: 바로 뜨는 「격파!」와 겹치지 않게 피해 숫자는 생략
         if (ev.crit) {
           const d = floater(ev.pos, `치명타! -${ev.dmg}`, 'f-engine');
@@ -166,18 +186,31 @@ export function createUI(world, handlers = {}) {
       case 'ricochet': if (ev.byPlayer) floater(ev.pos, '도탄!', 'f-ric'); else floater([p.x, 2.5, p.z], '도탄!', 'f-ric f-small'); break;
       case 'splash': if (ev.id !== p.id) floater(ev.pos, `-${ev.dmg}`, 'f-dmg f-small'); break;
       case 'mgHit': if (ev.id !== p.id && Math.random() < 0.35) floater(ev.pos, `-${ev.dmg}`, 'f-small'); break;
-      case 'destroyed': if (ev.id !== p.id) floater([ev.pos[0], ev.pos[1] + 1.5, ev.pos[2]], ev.enemyType === 'boss' ? '요새전차 격파!' : '격파!', 'f-kill'); break;
-      case 'droneDown': floater(ev.pos, '격추!', 'f-kill f-small'); break;
+      case 'destroyed':
+        if (ev.id === p.id) break;
+        if (ev.kind === 'ally') {
+          floater([ev.pos[0], ev.pos[1] + 1.5, ev.pos[2]], '아군 격파됨', 'f-lost');
+          toast(`아군 ${CONFIG.allies.types[ev.allyType] ? CONFIG.allies.types[ev.allyType].name : '전차'}를 잃었습니다`);
+          break;
+        }
+        if (ev.byPlayer) mark('kill', F.killMark);
+        floater([ev.pos[0], ev.pos[1] + 1.5, ev.pos[2]], ev.enemyType === 'boss' ? '요새전차 격파!' : '격파!', ev.byPlayer ? 'f-kill' : 'f-kill f-small');
+        break;
+      case 'droneDown':
+        if (ev.team === 'player') { floater(ev.pos, '아군 드론 격추됨', 'f-lost f-small'); break; }
+        if (ev.byPlayer) mark('kill', F.hitMark);
+        floater(ev.pos, '격추!', 'f-kill f-small');
+        break;
       case 'ammoDenied': toast('고폭탄이 없습니다'); break;
       case 'ammo': if (ev.empty) toast('고폭탄 소진 — 철갑탄으로 전환'); break;
       case 'overheat': toast('기관총 과열!'); break;
-      case 'atWarn': toast('⚠ 대전차포 조준! 움직이세요'); break;
-      case 'droneArm': toast('⚠ 드론 폭발 직전!'); break;
+      case 'atWarn': if (ev.target == null || ev.target === p.id) toast('⚠ 대전차포 조준! 움직이세요'); break;
+      case 'droneArm': if (ev.target == null || ev.target === p.id) toast('⚠ 드론 폭발 직전!'); break;
       case 'pickup': floater(ev.pos, ev.kind === 'repair' ? `+${ev.amount} 수리` : `+${ev.amount} 고폭탄`, 'f-heal'); break;
       case 'bought': {
         const c = cards.get(ev.key);
         if (c) { c.b.classList.remove('flash'); void c.b.offsetWidth; c.b.classList.add('flash'); }
-        shopMsg(`${(CONFIG.upgrades[ev.key] || CONFIG.shop[ev.key]).name} 구매 (-${ev.cost} 스크랩)`, 'good');
+        shopMsg(`${(CONFIG.upgrades[ev.key] || CONFIG.command[ev.key]).name} 구매 (-${ev.cost} 스크랩)`, 'good');
         refreshShop();
         break;
       }
@@ -193,16 +226,24 @@ export function createUI(world, handlers = {}) {
         break;
       }
       case 'swapDenied':
-        shopMsg(ev.why === 'locked' ? `웨이브 ${CONFIG.unlocks[ev.tank]} 클리어 시 해금됩니다` : ev.why === 'same' ? '지금 타고 있는 탱크입니다' : '정비 시간에만 바꿔 탈 수 있습니다', ev.why === 'same' ? 'good' : 'bad');
+        shopMsg(ev.why === 'locked' ? `미션 ${CONFIG.unlocks[ev.tank]} 클리어 시 해금됩니다` : ev.why === 'same' ? '지금 타고 있는 탱크입니다' : '전투를 시작하기 전에만 바꿔 탈 수 있습니다', ev.why === 'same' ? 'good' : 'bad');
         break;
       case 'unlock': {
         const t = CONFIG.tanks[ev.tank];
-        toast(`🔓 ${t.cls} 「${t.name}」 해금! 정비소에서 바꿔 탈 수 있습니다`, 5);
+        toast(`🔓 ${t.cls} 「${t.name}」 해금!`, 5);
         break;
       }
       case 'scrapGet': floater(ev.pos, `+${ev.amount} 스크랩`, 'f-scrap'); break;
-      case 'waveStart': banner(ev.boss ? `웨이브 ${ev.n} · 보스` : `웨이브 ${ev.n}`, ev.boss ? `요새전차 + 호위 ${ev.count - 1}대 — 뒤쪽 엔진을 노리세요` : `적 ${ev.count}대`); break;
-      case 'waveClear': banner('웨이브 클리어!', ev.noDamage ? `무피격 보너스 +${CONFIG.waves.noWreckBonus} 스크랩` : '스크랩을 줍고 정비소에서 강화하세요'); break;
+      case 'missionStart':
+        banner(`미션 ${ev.n} 「${world.mission.def.name}」`, `적 기지를 점령하세요 — 적 ${ev.enemies}대 · 아군 ${ev.allies}대`);
+        break;
+      case 'order': toast(ev.order === 'advance' ? '▲ 전군 전진!' : '■ 자리 사수 — 배치한 자리로'); break;
+      case 'focus': toast('◎ 집중 사격!'); break;
+      case 'support': toast(ev.kind === 'recon' ? `◉ 정찰 드론 출격 (남은 ${ev.left}회)` : `✹ 자폭 드론 편대 출격 (남은 ${ev.left}회)`); break;
+      case 'reconOn': toast(ev.found ? `◉ 정찰 드론: 적 ${ev.found}대 발견 — 아군이 사격합니다` : '◉ 정찰 드론 도착 — 근처에 적이 없습니다'); break;
+      case 'cmdDenied': { const t = CMD_WHY[ev.why]; if (t) toast(t); break; }
+      case 'captureStart': toast('⚑ 기지 점령 시작! 원 안에서 버티세요', 2.4); break;
+      case 'captured': banner('기지 탈환!', '임무 완수'); break;
       case 'playerHit': {
         flashA = Math.min(1, flashA + ev.dmg / 80);
         if (ev.from) {
@@ -217,8 +258,19 @@ export function createUI(world, handlers = {}) {
     }
   }
 
-  function update(dt, camera, camYaw, pred, aimDist, sight) {
+  // aim = { lead: 움직이는 적의 예측 지점, lock: 조준 보정이 잡은 상대 } (없으면 null)
+  function update(dt, camera, camYaw, pred, aimDist, sight, aim = {}) {
     const p = world.player;
+    {
+      const show = (node, pt) => {
+        const s = pt ? project(pt, camera) : null;
+        node.style.display = s && s.front ? 'block' : 'none';
+        if (s && s.front) node.style.transform = `translate(${s.x}px, ${s.y}px)`;
+      };
+      show(el.leadMark, p.alive && aim.lead && !aim.lock ? aim.lead.point : null);
+      show(el.lockMark, p.alive && aim.lock ? aim.lock.point : null);
+      if (markT > 0) { markT -= dt; el.hitMark.style.opacity = Math.max(0, Math.min(1, markT * 8)); }
+    }
     if (pred && p.alive) {
       const s = project(pred.point, camera);
       el.reticle.style.opacity = s.front ? 1 : 0;
@@ -255,16 +307,50 @@ export function createUI(world, handlers = {}) {
     el.acc.textContent = st.shots ? `${Math.round(st.hits / st.shots * 100)}%` : '—';
     el.ric.textContent = st.ricochets; el.kills.textContent = st.kills; el.dmg.textContent = st.damage;
 
-    // 웨이브 표시
-    const w = world.wave;
-    if (w) {
-      const left = w.queue.length + world.enemies.filter((e) => e.alive).length + world.drones.length;
-      if (w.phase === 'break') el.mode.textContent = w.n === 0 ? `첫 웨이브까지 ${Math.ceil(w.timer)}초` : `정비 시간 ${Math.ceil(w.timer)}초 · 다음 웨이브 ${w.n + 1}`;
-      else el.mode.textContent = `웨이브 ${w.n} / ${CONFIG.waves.max} · 남은 적 ${left}`;
+    // 미션 표시
+    const M = world.mission;
+    if (M) {
+      const battle = M.phase === 'battle';
+      const title = IS_TOUCH ? `미션 ${M.n}` : `미션 ${M.n} 「${M.def.name}」`;      // 폰은 자리가 좁아 짧게
+      setText(el.mode, battle ? `${title} · 적 ${enemiesLeft(world)} · 아군 ${alliesLeft(world)}/${world.allies.length}` : `${title} · 배치 중`);
       el.scrap.textContent = `스크랩 ${world.scrap}`;
-      const brk = canShop(world) && !shopOpen;
-      el.breakBtns.classList.toggle('show', brk);
-      document.body.classList.toggle('break', brk);
+      const live = battle && world.state === 'playing';
+      // 점령 게이지
+      const cap = live && (M.inBase || M.capture > 0) && !sight;
+      el.capBar.classList.toggle('show', cap);
+      document.body.classList.toggle('cap', cap);
+      if (cap) {
+        const c = Math.round(M.capture * 100);
+        el.capFill.style.width = `${c}%`;
+        el.capBar.classList.toggle('bad', M.inBase && M.contested);
+        setText(el.capText, M.inBase ? (M.contested ? '⚠ 기지 안에 적이 있습니다 — 점령 멈춤' : `⚑ 기지 점령 중 ${c}%`) : `점령 ${c}% — 기지 원 안으로 돌아가세요`);
+      }
+      // 기지 방향 표시
+      const bm = live && !M.inBase && !sight;
+      el.baseMark.style.display = bm ? 'block' : 'none';
+      if (bm) {
+        const b = M.base, s = project([b.x, CONFIG.look.mission.poleHeight + 3, b.z], camera);
+        let x, y;
+        if (s.front) { x = clamp(s.x, 70, innerWidth - 70); y = clamp(s.y, 96, innerHeight - 150); }
+        else { x = wrapAngle(Math.atan2(b.x - p.x, b.z - p.z) - camYaw) > 0 ? 70 : innerWidth - 70; y = innerHeight * 0.45; }
+        el.baseMark.style.transform = `translate(${x}px, ${y}px)`;
+        setText(el.baseDist, `적 기지 ${Math.round(Math.hypot(b.x - p.x, b.z - p.z))}m`);
+      }
+      // 지휘 · 드론 버튼
+      const adv = M.order === 'advance';
+      el.cOrder.classList.toggle('on', adv);
+      setText(el.cOrder.children[0], adv ? '▲' : '■');
+      setText(el.cOrder.children[1], adv ? '전진 중' : '자리 사수');
+      el.cFocus.classList.toggle('on', M.focus.id != null);
+      setText(el.cFocus.children[1], M.focus.id != null ? `집중 ${Math.ceil(M.focus.t)}초` : '집중 사격');
+      for (const [k, node] of [['recon', el.cRecon], ['strike', el.cStrike]]) {
+        const s = M.support[k];
+        node.style.display = s.max > 0 ? '' : 'none';
+        if (s.max <= 0) continue;
+        setText(node.querySelector('em'), `${s.charges}`);
+        node.classList.toggle('off', s.charges <= 0);
+        node.querySelector('i').style.height = `${s.charges > 0 ? s.cd / CONFIG.support[k].cooldown * 100 : 0}%`;
+      }
     } else {
       el.mode.textContent = 'M1 사격장';
     }
@@ -288,9 +374,9 @@ export function createUI(world, handlers = {}) {
 
     // 체력 막대 (표적 · 적 · 드론)
     const live = new Set();
-    const showBar = (o, y, label) => {
+    const showBar = (o, y, label, cls) => {
       live.add(o.id);
-      const b = barFor(o, label);
+      const b = barFor(o, label, cls);
       const d = Math.hypot(o.x - camera.position.x, o.z - camera.position.z);
       const s = project([o.x, y, o.z], camera);
       const show = s.front && d < 170 && o.alive && !sight;
@@ -303,7 +389,8 @@ export function createUI(world, handlers = {}) {
     };
     for (const t of world.targets) showBar(t, 3.6, t.label);
     for (const e of world.enemies) if (e.alive) showBar(e, e.cfg.turret.y + 1.4);
-    for (const d of world.drones) showBar(d, d.y + 1.0);
+    for (const a of world.allies) if (a.alive) showBar(a, a.cfg.turret.y + 1.4, null, 'ally');
+    for (const d of world.drones) showBar(d, d.y + 1.0, null, d.team === 'player' ? 'ally' : '');
     for (const [id, b] of barEls) if (!live.has(id)) { b.wrap.remove(); barEls.delete(id); }
 
     // 피격 방향
@@ -356,9 +443,30 @@ export function createUI(world, handlers = {}) {
       const [x, y] = toScreen(k.x, k.z); if (!inside(x, y)) continue;
       c.beginPath(); c.moveTo(x, y - 5); c.lineTo(x + 5, y); c.lineTo(x, y + 5); c.lineTo(x - 5, y); c.closePath(); c.fill();
     }
+    const M = world.mission;
+    if (M) {
+      // 적 기지: 범위 안이면 원, 밖이면 가장자리에 방향 표시
+      const b = M.base, [bx, by] = toScreen(b.x, b.z), bd = Math.hypot(bx, by);
+      const col = M.capture > 0 ? '#8dff9a' : '#ff8a6a';
+      c.strokeStyle = col; c.fillStyle = col; c.lineWidth = 3;
+      if (bd <= R * sc) { c.beginPath(); c.arc(bx, by, b.r * sc, 0, Math.PI * 2); c.stroke(); c.fillRect(bx - 3, by - 9, 3, 18); c.fillRect(bx, by - 9, 9, 7); }
+      else {
+        const k = (R * sc - 6) / bd, ex = bx * k, ey = by * k, a = Math.atan2(by, bx);
+        c.save(); c.translate(ex, ey); c.rotate(a);
+        c.beginPath(); c.moveTo(6, 0); c.lineTo(-8, -8); c.lineTo(-8, 8); c.closePath(); c.fill();
+        c.restore();
+      }
+      // 아군 전차
+      for (const a of world.allies) {
+        const [x, y] = toScreen(a.x, a.z); if (!inside(x, y)) continue;
+        c.fillStyle = a.alive ? '#7dff8a' : 'rgba(120,130,110,.6)';
+        c.beginPath(); c.arc(x, y, a.alive ? 6 : 4, 0, Math.PI * 2); c.fill();
+      }
+    }
     for (const t of [...world.targets, ...world.enemies]) {
       const [x, y] = toScreen(t.x, t.z);
       if (!inside(x, y)) continue;
+      if (M && t.alive && !(t.spot > 0)) continue;       // 미션: 발견된 적만 보인다
       if (!t.alive) { c.fillStyle = 'rgba(120,110,100,.6)'; c.beginPath(); c.arc(x, y, 4, 0, Math.PI * 2); c.fill(); continue; }
       if (t.enemyType === 'atgun') { c.fillStyle = t.ai && t.ai.warn > 0 ? '#ffffff' : '#ff9a3c'; c.fillRect(x - 6, y - 6, 12, 12); continue; }
       c.fillStyle = '#ff5a4a';
@@ -369,9 +477,9 @@ export function createUI(world, handlers = {}) {
       }
       c.beginPath(); c.arc(x, y, t.enemyType === 'heavy' ? 8 : 6, 0, Math.PI * 2); c.fill();
     }
-    c.fillStyle = '#ff5a4a';
     for (const d of world.drones) {
       const [x, y] = toScreen(d.x, d.z); if (!inside(x, y)) continue;
+      c.fillStyle = d.team === 'player' ? '#5ad0ff' : '#ff5a4a';
       c.beginPath(); c.moveTo(x, y - 6); c.lineTo(x + 5, y + 4); c.lineTo(x - 5, y + 4); c.closePath(); c.fill();
     }
     c.rotate(-(p.yaw - camYaw));
@@ -381,5 +489,5 @@ export function createUI(world, handlers = {}) {
   }
 
   refreshTanks();
-  return { onEvent, update, toast, setShop };
+  return { onEvent, update, toast, setShop, refreshShop };
 }

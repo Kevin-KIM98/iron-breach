@@ -19,11 +19,23 @@ export function enemyCfg(type) {
   };
 }
 
+// 아군 전차 능력치: 빌려 쓰는 차체 + 종류별 숫자 + 「아군 강화」 단계
+export function allyCfg(type, level = 0) {
+  const def = CONFIG.allies.types[type], U = CONFIG.command.ally;
+  return {
+    ...CONFIG.tanks[def.body], cls: def.name, name: def.name,
+    hp: Math.round(def.hp * (1 + U.hp * level)), damage: def.damage * (1 + U.damage * level), reload: def.reload,
+    maxSpeed: def.maxSpeed, reverseSpeed: def.maxSpeed * 0.5,
+    turnRate: def.turnRate, turretRate: def.turretRate,
+  };
+}
+
 export function makeTank(kind, team, cfg, x, z, yaw, extra = {}) {
   const hp = extra.hp ?? cfg.hp;
   return {
     id: newId(), kind, team, cfg, label: extra.label || '', enemyType: extra.enemyType || null,
     def: extra.enemyType ? CONFIG.enemies[extra.enemyType] : null,
+    allyType: extra.allyType || null, spot: 0,
     x, z, yaw, speed: 0,
     turretYaw: yaw, gunPitch: 0, desiredPitch: 0, outOfRange: false,
     hp, maxHp: hp, alive: true,
@@ -38,7 +50,14 @@ export function makeTank(kind, team, cfg, x, z, yaw, extra = {}) {
   };
 }
 
-export function allTanks(world) { return [world.player, ...world.targets, ...world.enemies]; }
+// 겨눌 높이: 보통은 차체 가운데 조금 위. 대전차포처럼 차체가 낮고 방패(포탑)가 큰 것은 방패 가운데
+// (낮은 차체를 겨누면 포탄이 윗면을 스쳐 도탄된다)
+export function aimHeight(t) {
+  const c = t.cfg;
+  return c.turret.h > c.hull.h ? c.turret.y : c.hull.y + 0.3;
+}
+
+export function allTanks(world) { return [world.player, ...world.allies, ...world.targets, ...world.enemies]; }
 
 // ── 위치 도우미 ──
 export function turretPivot(t) {
@@ -190,7 +209,7 @@ export function fireShell(world, t, errYaw = 0, errPitch = 0) {
   t.reload = t.cfg.reload;
   t.recoil = 1;
   if (t === world.player) world.stats.shots++;
-  emit(world, { type: 'fire', pos: m, dir: d, ammo: t.ammo, id: t.id, player: t === world.player, damage });
+  emit(world, { type: 'fire', pos: m, dir: d, ammo: t.ammo, id: t.id, player: t === world.player, team: t.team, damage });
   if (t.ammo === 'HE') {
     t.heAmmo--;
     if (t.heAmmo <= 0) { t.heAmmo = 0; t.ammo = 'AP'; emit(world, { type: 'ammo', ammo: 'AP', empty: true }); }
@@ -227,7 +246,7 @@ export function shellHit(world, s, hit) {
   } else if (hit.kind === 'drone') {
     if (byPlayer) world.stats.hits++;
     emit(world, { type: 'hit', pos, id: hit.obj.id, dmg: Math.round(s.damage), face: 'side', angle: 0, part: 'drone', byPlayer });
-    damageDrone(world, hit.obj, s.damage);
+    damageDrone(world, hit.obj, s.damage, s.owner);
   } else if (hit.kind === 'wall') {
     emit(world, { type: 'impact', pos, kind: 'wall' });
     damageStatic(world, hit.obj, s.damage, 'wall');
@@ -270,7 +289,7 @@ export function explode(world, pos, radius, maxDmg, team, ownerId, skipTank, ski
   }
   for (const d of world.drones) {
     if (!d.alive || d.team === team) continue;
-    if (Math.hypot(d.x - pos[0], d.y - pos[1], d.z - pos[2]) < radius) damageDrone(world, d, maxDmg);
+    if (Math.hypot(d.x - pos[0], d.y - pos[1], d.z - pos[2]) < radius) damageDrone(world, d, maxDmg, ownerId);
   }
   for (const w of world.walls) {
     if (w.alive && w !== skipStatic && Math.hypot(w.x - pos[0], w.z - pos[2]) < radius + w.hw) damageStatic(world, w, maxDmg, 'wall');
@@ -283,22 +302,30 @@ export function explode(world, pos, radius, maxDmg, team, ownerId, skipTank, ski
 export function applyDamage(world, tk, dmg, sourceId, fromPos) {
   if (!tk.alive || dmg <= 0) return;
   if (tk === world.player && world.godMode) dmg = 0;
+  const byPlayer = sourceId != null && sourceId === world.player.id;
   tk.hp -= dmg;
-  if (tk !== world.player) world.stats.damage += dmg;
-  else {
+  if (tk === world.player) {
     world.stats.taken += dmg;
     emit(world, { type: 'playerHit', dmg, from: fromPos ? [fromPos[0], fromPos[2]] : null });
+  } else if (tk.team !== 'player') world.stats.damage += dmg;
+  // 안 보이는 곳에서 맞은 적은 쏜 쪽을 향해 경계한다
+  if (tk.kind === 'enemy' && tk.ai && sourceId != null) {
+    const src = allTanks(world).find((t) => t.id === sourceId);
+    if (src) tk.ai.hurtFrom = [src.x, src.z];
   }
   if (tk.hp <= 0) {
     tk.hp = 0; tk.alive = false; tk.speed = 0;
     tk.pop = { y: 0, vy: CONFIG.target.popVy, rot: 0 };
     tk.wreckAge = 0;
-    emit(world, { type: 'destroyed', id: tk.id, pos: [tk.x, 1.5, tk.z], enemyType: tk.enemyType });
+    emit(world, { type: 'destroyed', id: tk.id, pos: [tk.x, 1.5, tk.z], enemyType: tk.enemyType, allyType: tk.allyType, kind: tk.kind, team: tk.team, byPlayer });
     if (tk === world.player) {
       world.state = 'lost';
       emit(world, { type: 'gameOver', won: false });
+    } else if (tk.kind === 'ally') {
+      if (world.mission) world.mission.losses++;
     } else {
       world.stats.kills++;
+      if (byPlayer && tk.kind === 'enemy') world.slowmo = CONFIG.feel.killSlow.time;   // 내가 격파: 잠깐 슬로모션 (타격감)
       if (tk.kind === 'target') tk.respawn = CONFIG.target.respawn;
       if (tk.def) {
         // 잔해에 가려지지 않게 차체 바로 옆에 떨어뜨린다
@@ -309,14 +336,16 @@ export function applyDamage(world, tk, dmg, sourceId, fromPos) {
   }
 }
 
-export function damageDrone(world, d, dmg) {
+export function damageDrone(world, d, dmg, sourceId) {
   if (!d.alive) return;
   d.hp -= dmg;
   if (d.hp <= 0) {
     d.alive = false;
-    world.stats.kills++;
-    dropScrap(world, d.x, d.z, CONFIG.enemies.drone.scrap);
-    emit(world, { type: 'droneDown', id: d.id, pos: [d.x, d.y, d.z] });
+    if (d.team !== 'player') {
+      world.stats.kills++;
+      dropScrap(world, d.x, d.z, CONFIG.enemies.drone.scrap);
+    }
+    emit(world, { type: 'droneDown', id: d.id, pos: [d.x, d.y, d.z], team: d.team, byPlayer: sourceId != null && sourceId === world.player.id });
   }
 }
 

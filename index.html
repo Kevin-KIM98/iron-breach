@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#1b1814">
 <title>IRON BREACH</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="css/style.css?v=0feb114e1c">
+<link rel="stylesheet" href="css/style.css?v=b60271a3e9">
 </head>
 <body>
 <canvas id="game"></canvas>
@@ -16,6 +16,9 @@
 <div id="hud">
   <!-- 가운데 조준 -->
   <div id="crosshair"><i></i><i></i><i></i><i></i></div>
+  <div id="hitMark"><i></i><i></i></div>
+  <div id="leadMark"></div>
+  <div id="lockMark"></div>
   <div id="gunReticle">
     <svg viewBox="0 0 64 64"><circle class="track" cx="32" cy="32" r="26"/><circle class="ring" cx="32" cy="32" r="26"/></svg>
     <b></b>
@@ -25,9 +28,11 @@
   <div id="hitDirs"></div>
   <div id="dmgFlash"></div>
 
-  <!-- 위 가운데: 웨이브 -->
+  <!-- 위 가운데: 미션 · 점령 -->
   <div id="topbar"><b>IRON BREACH</b> <span id="modeText">M1 사격장</span><span id="scrap"></span></div>
-  <div id="waveBanner"></div>
+  <div id="banner"></div>
+  <div id="capBar"><span id="capText">기지 점령 중</span><div class="bb"><i id="capFill"></i></div></div>
+  <div id="baseMark"><b>⚑</b><span id="baseDist">적 기지</span></div>
   <div id="bossBar"><span>보스 「요새전차」 <small>약점: 뒤쪽 엔진</small></span><div class="bb"><i id="bossFill"></i></div></div>
 
   <!-- 오른쪽 위: 레이더 + 기록 -->
@@ -78,64 +83,103 @@
   <button id="tMg">기관총<i></i></button>
   <button id="tFire"><svg viewBox="0 0 64 64"><circle class="ring" cx="32" cy="32" r="29"/></svg><span>발사</span></button>
 </div>
-<!-- 정비 시간 버튼: 터치 조준 영역보다 위에 있어야 폰에서 눌린다 -->
-<div id="breakBtns">
-  <button id="shopBtn">정비소 열기 <kbd>B</kbd></button>
-  <button id="nextWave">다음 웨이브 시작 <kbd>Enter</kbd></button>
+<!-- 지휘 · 드론 버튼: 터치 조준 영역보다 위에 있어야 폰에서 눌린다 (PC 는 Q · F · 3 · 4) -->
+<div id="cmdBtns">
+  <button data-cmd="order" id="cOrder"><b>■</b><span>자리 사수</span><kbd>Q</kbd></button>
+  <button data-cmd="focus" id="cFocus"><b>◎</b><span>집중 사격</span><kbd>F</kbd></button>
+  <button data-cmd="recon" id="cRecon"><i></i><b>◉</b><span>정찰 드론</span><em>0</em><kbd>3</kbd></button>
+  <button data-cmd="strike" id="cStrike"><i></i><b>✹</b><span>자폭 드론</span><em>0</em><kbd>4</kbd></button>
 </div>
 <div id="rotateHint">가로로 돌려 주세요</div>
 
-<!-- 정비소 (웨이브 사이 정비 시간) -->
+<!-- 배치: 위에서 본 전장 지도에서 자리를 눌러 아군 전차를 놓는다 -->
+<div id="deploy">
+  <div class="depPanel">
+    <div class="depHead">
+      <h2 id="depTitle">미션 1</h2>
+      <span id="depMsg"></span>
+      <b id="depPoints">배치 0 / 4</b>
+    </div>
+    <div class="depBody">
+      <div class="depMapWrap"><canvas id="depMap" width="600" height="600"></canvas></div>
+      <div class="depSide">
+        <p id="depBrief"></p>
+        <div id="depTypes"></div>
+        <div class="btnRow">
+          <button id="depAuto" class="sec">추천 배치</button>
+          <button id="depClear" class="sec">모두 빼기</button>
+        </div>
+        <div class="btnRow">
+          <button id="depShop" class="sec">정비소</button>
+          <button id="depBack" class="sec">미션 선택</button>
+        </div>
+        <button id="depStart" class="big">전투 시작</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 정비소 (미션을 시작하기 전) -->
 <div id="shop">
   <div class="shopPanel">
     <div class="shopHead">
       <h2>정비소</h2>
       <span id="shopMsg"></span>
-      <span id="shopTimer"></span>
       <b id="shopScrap">스크랩 0</b>
     </div>
     <div class="shopBody">
+      <h3 class="shopSub first">내 탱크 강화</h3>
       <div id="shopItems" class="shopGrid"></div>
-      <h3 class="shopSub">탱크 바꿔 타기 <small>업그레이드는 그대로 · 체력 비율 유지</small></h3>
+      <h3 class="shopSub">지휘 강화 <small>아군 전차 · 드론 지원</small></h3>
+      <div id="shopCmd" class="shopGrid"></div>
+      <h3 class="shopSub">탱크 바꿔 타기 <small>업그레이드는 그대로</small></h3>
       <div id="shopTanks" class="shopGrid"></div>
     </div>
     <div class="shopFoot">
-      <button id="shopClose" class="sec">닫고 전장으로</button>
-      <button id="shopNext" class="big">다음 웨이브 시작</button>
+      <button id="shopClose" class="big">닫기</button>
     </div>
   </div>
 </div>
 
 <div id="overlay" class="show">
-  <div class="panel">
+  <div class="panel wide">
     <h1>IRON BREACH</h1>
-    <p class="sub" id="subText">3인칭 탱크 웨이브 서바이벌</p>
-    <table class="keys pc-only">
-      <tr><td><kbd>W</kbd><kbd>S</kbd> <kbd>A</kbd><kbd>D</kbd></td><td>전진·후진 · 차체 회전</td></tr>
-      <tr><td>마우스 · 좌클릭</td><td>포탑 조준 · 주포 발사 (장전 2초)</td></tr>
-      <tr><td>우클릭 누르기</td><td>조준경 시점 (1인칭, 줌)</td></tr>
-      <tr><td><kbd>Space</kbd></td><td>기관총 (드론 격추, 과열 주의)</td></tr>
-      <tr><td><kbd>1</kbd><kbd>2</kbd></td><td>철갑탄 · 고폭탄</td></tr>
-      <tr><td><kbd>Shift</kbd> · 휠</td><td>포탑 고정하고 둘러보기 · 카메라 거리</td></tr>
-      <tr><td><kbd>B</kbd> · <kbd>Enter</kbd></td><td>정비 시간에 정비소 열기 · 다음 웨이브 바로 시작</td></tr>
-      <tr><td><kbd>M</kbd></td><td>소리 켜기 · 끄기</td></tr>
-    </table>
-    <table class="keys touch-only">
-      <tr><td>왼쪽 아래 끌기</td><td>이동 (위=전진, 좌우=회전)</td></tr>
-      <tr><td>오른쪽 화면 끌기</td><td>포탑 조준</td></tr>
-      <tr><td>발사</td><td>주포 (장전 2초)</td></tr>
-      <tr><td>기관총 누르기</td><td>드론 격추 (과열 주의)</td></tr>
-      <tr><td>탄 교체 · 조준경</td><td>철갑/고폭 · 1인칭 줌</td></tr>
-      <tr><td>정비소</td><td>웨이브 사이에 스크랩으로 강화·수리</td></tr>
-    </table>
-    <p class="tip">정면 0.7배 · 측면 1.0배 · <b>후면 1.5배</b> 피해. 너무 비스듬히 맞으면 <b>도탄</b>.<br>
-      조준 원: <span class="g">초록 관통</span> · <span class="y">노랑 도탄 위험</span> · <span class="r">빨강 사거리 밖</span><br>
-      <span class="r">빨간 조준선</span>이 보이면 1초 뒤 대전차포가 쏩니다. 피하세요.<br>
-      웨이브 5·10·15의 보스 「요새전차」는 <b>뒤쪽 엔진이 2배 피해</b>. 뒤로 돌면 보조 포탑도 못 쏩니다.</p>
+    <p class="sub" id="subText">기지 탈환 작전 — 아군을 배치하고, 지휘하고, 적 기지를 점령하세요</p>
+    <div id="missionCards" class="shopGrid"></div>
     <div id="startTanks" class="shopGrid"></div>
-    <button id="startWaves" class="big">웨이브 서바이벌 시작</button>
-    <button id="startRange" class="sec">사격장 연습</button>
-    <button id="soundBtn" class="sec">🔊 소리 켜짐 — 눌러서 끄기</button>
+    <button id="startBtn" class="big">작전 준비 — 아군 배치</button>
+    <div class="btnRow">
+      <button id="startShop" class="sec">정비소</button>
+      <button id="startRange" class="sec">사격장 연습</button>
+      <button id="assistBtn" class="sec">조준 보정 켜짐</button>
+      <button id="soundBtn" class="sec">🔊 소리 켜짐</button>
+    </div>
+    <button id="quitBtn" class="sec">작전 포기 — 미션 선택으로</button>
+    <details class="help">
+      <summary>조작법 · 도움말</summary>
+      <table class="keys pc-only">
+        <tr><td><kbd>W</kbd><kbd>S</kbd> <kbd>A</kbd><kbd>D</kbd></td><td>전진·후진 · 차체 회전</td></tr>
+        <tr><td>마우스 · 좌클릭</td><td>포탑 조준 · 주포 발사</td></tr>
+        <tr><td>우클릭 누르기</td><td>조준경 시점 (줌)</td></tr>
+        <tr><td><kbd>Space</kbd> · <kbd>1</kbd><kbd>2</kbd></td><td>기관총 · 철갑탄/고폭탄</td></tr>
+        <tr><td><kbd>Q</kbd></td><td>아군 명령: 전진 ↔ 자리 사수</td></tr>
+        <tr><td><kbd>F</kbd></td><td>집중 사격 (조준한 적을 모든 아군이 공격)</td></tr>
+        <tr><td><kbd>3</kbd> · <kbd>4</kbd></td><td>정찰 드론 · 자폭 드론 편대 (조준한 곳으로)</td></tr>
+        <tr><td><kbd>Shift</kbd> · 휠 · <kbd>M</kbd></td><td>둘러보기 · 카메라 거리 · 소리</td></tr>
+      </table>
+      <table class="keys touch-only">
+        <tr><td>왼쪽 아래 끌기</td><td>이동 (위=전진, 좌우=회전)</td></tr>
+        <tr><td>오른쪽 화면 끌기</td><td>포탑 조준</td></tr>
+        <tr><td>발사 · 기관총</td><td>주포 · 드론 격추</td></tr>
+        <tr><td>■ 자리 사수 / ▲ 전진</td><td>아군 전차 명령 바꾸기</td></tr>
+        <tr><td>◎ 집중 사격</td><td>조준한 적을 모든 아군이 공격</td></tr>
+        <tr><td>◉ 정찰 · ✹ 자폭</td><td>조준한 곳으로 드론을 보낸다</td></tr>
+      </table>
+      <p class="tip">아군은 <b>보이는 적</b>만 쏩니다. 정찰 드론이나 내가 적을 발견하면 뒤쪽 중전차가 멀리서 쏩니다.<br>
+        적 기지의 <span class="r">빨간 원</span> 안에 들어가 버티면 점령됩니다. 원 안에 적이 있으면 멈춥니다.<br>
+        <span class="y">◇ 노란 마름모</span>는 움직이는 적의 예측 지점 — 거기를 쏘면 맞습니다.<br>
+        정면 0.7배 · 측면 1.0배 · <b>후면 1.5배</b> 피해. <span class="r">빨간 조준선</span>이 나를 향하면 1초 뒤 대전차포가 쏩니다.</p>
+    </details>
     <p id="err"></p>
   </div>
 </div>
@@ -143,9 +187,11 @@
 <div id="result">
   <div class="panel">
     <h1 id="resTitle">패배</h1>
+    <div id="resStars"></div>
+    <p id="resSub" class="sub"></p>
     <div id="resStats"></div>
-    <button id="again" class="big">다시 하기</button>
-    <button id="toOther" class="sec">사격장 연습</button>
+    <button id="resNext" class="big">다음 미션</button>
+    <button id="again" class="sec">미션 선택 · 정비소</button>
   </div>
 </div>
 
@@ -153,7 +199,7 @@
      모든 파일을 같은 판 번호로 받게 해서, 새로 올린 직후 폰에 옛 파일과 새 파일이 섞여 받아지는 일을 막는다. -->
 <script>
 (function () {
-  var V = '0feb114e1c', FILES = ['js/audio.js', 'js/config.js', 'js/fpsmeter.js', 'js/guard.js', 'js/input.js', 'js/main.js', 'js/modelassets.js', 'js/modelformat.js', 'js/models.js', 'js/pose.js', 'js/render.js', 'js/scenery.js', 'js/sfxmap.js', 'js/sim/ai.js', 'js/sim/combat.js', 'js/sim/core.js', 'js/sim/map.js', 'js/sim/math.js', 'js/sim/shop.js', 'js/sim/waves.js', 'js/sim/world.js', 'js/ui.js'];   /* stamp */
+  var V = 'b60271a3e9', FILES = ['js/audio.js', 'js/config.js', 'js/fpsmeter.js', 'js/guard.js', 'js/input.js', 'js/main.js', 'js/missionui.js', 'js/modelassets.js', 'js/modelformat.js', 'js/models.js', 'js/pose.js', 'js/render.js', 'js/scenery.js', 'js/sfxmap.js', 'js/sim/ai.js', 'js/sim/aim.js', 'js/sim/allies.js', 'js/sim/combat.js', 'js/sim/core.js', 'js/sim/field.js', 'js/sim/map.js', 'js/sim/math.js', 'js/sim/mission.js', 'js/sim/shop.js', 'js/sim/world.js', 'js/ui.js'];   /* stamp */
   var map = {};
   for (var i = 0; i < FILES.length; i++) map['./' + FILES[i]] = './' + FILES[i] + '?v=' + V;
   try {

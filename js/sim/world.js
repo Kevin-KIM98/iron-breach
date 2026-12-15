@@ -6,33 +6,38 @@ import {
   makeTank, turretPivot, gunDir, muzzlePos, tankBoxes, castSegment, castRay, moveTank, aimTurretAt,
   fireShell, shellHit, applyDamage, damageDrone, damageStatic, emit,
 } from './core.js';
-import { rangeLayout, crossroadsLayout, newId } from './map.js';
+import { rangeLayout, missionLayout, MISSION_COUNT, newId } from './map.js';
 import { updateEnemies, updateDrones } from './ai.js';
-import { initWaves, updateWaves, updatePickups, updateScraps } from './waves.js';
-import { newUpgrades, playerCfg } from './shop.js';
+import { updatePickups, updateScraps } from './field.js';
+import { newUpgrades, newCommand, cleanLevels, playerCfg } from './shop.js';
+import { updateAllies } from './allies.js';
+import { initMission, updateMission } from './mission.js';
 
 export { turretPivot, gunDir, muzzlePos, tankBoxes, castSegment, castRay, fireShell, applyDamage, makeTank };
 
-// mode: 'range' (M1 사격장) | 'waves' (폐허의 교차로 웨이브 서바이벌)
-// unlocked: 이전 판에서 해금해 둔 탱크 키 배열, tank: 타고 시작할 탱크 (해금된 것만)
-export function createWorld({ mode = 'range', seed = 7, unlocked = [], tank = 'medium' } = {}) {
-  const L = mode === 'waves' ? crossroadsLayout() : rangeLayout();
+// mode: 'range' (사격장) | 'mission' (기지 탈환 미션, mission = 번호)
+// unlocked: 해금해 둔 탱크 키 배열, tank: 타고 시작할 탱크 (해금된 것만)
+// upgrades · cmd · scrap: 저장된 내 탱크 업그레이드 · 지휘 업그레이드 단계 · 스크랩, best: 이 미션에서 받은 가장 많은 별
+export function createWorld({ mode = 'range', mission = 1, seed = 7, unlocked = [], tank = 'medium', upgrades = null, cmd = null, scrap = 0, best = 0 } = {}) {
+  const isMission = mode === 'mission';
+  const n = Math.max(1, Math.min(MISSION_COUNT, Math.floor(mission) || 1));
+  const L = isMission ? missionLayout(n) : rangeLayout();
   const s = L.playerStart;
   const owned = ['medium', ...unlocked.filter((k) => k !== 'medium' && CONFIG.tanks[k])];
-  const tankKey = mode === 'waves' && owned.includes(tank) ? tank : 'medium';
-  const upgrades = newUpgrades();
-  const player = makeTank('player', 'player', playerCfg(tankKey, upgrades), s.x, s.z, s.yaw);
+  const tankKey = isMission && owned.includes(tank) ? tank : 'medium';
+  const up = cleanLevels(isMission ? upgrades : null, CONFIG.upgrades, newUpgrades());
+  const player = makeTank('player', 'player', playerCfg(tankKey, up), s.x, s.z, s.yaw);
   const world = {
-    mode, half: L.half, time: 0, hitstop: 0, state: 'playing', rng: makeRng(seed), godMode: false,
-    player, targets: [], enemies: [], drones: [], pickups: [],
-    walls: L.walls, rocks: L.rocks, crates: L.crates,
-    gates: L.gates, atSlots: L.atSlots, roads: L.roads,
+    mode, half: L.half, time: 0, hitstop: 0, slowmo: 0, state: 'playing', rng: makeRng(seed), godMode: false,
+    player, allies: [], targets: [], enemies: [], drones: [], pickups: [],
+    walls: L.walls, rocks: L.rocks, crates: L.crates, roads: L.roads,
     shells: [], tracers: [], events: [],
     stats: { shots: 0, hits: 0, damage: 0, kills: 0, ricochets: 0, taken: 0 },
-    scrap: 0, scraps: [], wave: null,
-    tankKey, upgrades, unlocked: [...new Set(owned)],
+    scrap: isMission ? Math.max(0, Math.floor(scrap) || 0) : 0, scraps: [],
+    mission: null, diff: null,
+    tankKey, upgrades: up, cmd: cleanLevels(isMission ? cmd : null, CONFIG.command, newCommand()), unlocked: [...new Set(owned)],
   };
-  if (mode === 'range') {
+  if (!isMission) {
     const T = (x, dist, yawDeg, extra) =>
       makeTank('target', 'target', CONFIG.tanks.medium, x, -90 + dist, yawDeg * DEG, { hp: CONFIG.target.hp, ...extra });
     world.targets = [
@@ -45,7 +50,7 @@ export function createWorld({ mode = 'range', seed = 7, unlocked = [], tank = 'm
       T(14, 175, 180, { label: '원거리 175m' }),
     ];
   } else {
-    initWaves(world);
+    initMission(world, n, L, best);
   }
   return world;
 }
@@ -74,20 +79,22 @@ export function predictImpact(world, t, maxTime = 4) {
 }
 
 // ── 한 스텝 ──
-// input: { forward, turn, aimPoint:[x,y,z]|null, fire, mg, ammoSelect:'AP'|'HE'|null, nextWave, shopOpen }
-// shopOpen: 정비소를 열어 둔 동안은 조작이 안 먹고 정비 시간이 흐르지 않는다
+// input: { forward, turn, aimPoint:[x,y,z]|null, fire, mg, ammoSelect:'AP'|'HE'|null }
+// 미션의 배치 단계에서는 아무것도 움직이지 않는다 (시간도 흐르지 않는다)
 export function stepWorld(world, input, dt) {
   input = input || {};
+  if (world.mission && world.mission.phase === 'deploy') return;
   world.time += dt;
   updatePlayer(world, input, dt);
   updateTargets(world, dt);
+  updateAllies(world, dt);
   updateEnemies(world, dt);
   updateDrones(world, dt);
   updateShells(world, dt);
   updateTracers(world, dt);
   updatePickups(world);
   updateScraps(world, dt);
-  updateWaves(world, dt, input);
+  updateMission(world, dt);
 }
 
 function updatePlayer(world, input, dt) {
@@ -99,7 +106,7 @@ function updatePlayer(world, input, dt) {
     p.speed = 0;
     return;
   }
-  const playing = world.state === 'playing' && !input.shopOpen;
+  const playing = world.state === 'playing';
   moveTank(world, p, playing ? input.forward : 0, playing ? input.turn : 0, dt);
   if (input.aimPoint) aimTurretAt(p, input.aimPoint, dt);
 
@@ -214,7 +221,7 @@ function updateTracers(world, dt) {
         applyDamage(world, hit.obj, CONFIG.mg.damage, tr.owner, p0);
       } else if (hit.kind === 'drone') {
         emit(world, { type: 'mgHit', pos: hit.point, id: hit.obj.id, dmg: CONFIG.mg.damage });
-        damageDrone(world, hit.obj, CONFIG.mg.damage);
+        damageDrone(world, hit.obj, CONFIG.mg.damage, tr.owner);
       } else {
         emit(world, { type: 'mgImpact', pos: hit.point, kind: hit.kind });
         if (hit.kind === 'crate') damageStatic(world, hit.obj, CONFIG.mg.damage, 'crate');

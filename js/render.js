@@ -16,6 +16,7 @@ const MODEL_NAMES = CONFIG.look.models.names;
 
 const PALETTE = {
   player: [0x5d6b3a, 0x46512b],
+  ally: [0x6f8246, 0x54632f],
   target: [0xa08a60, 0x7d6a46],
   scout: [0x9aa7ae, 0x6e7a80],
   main: [0x838f98, 0x5d6870],
@@ -34,7 +35,7 @@ export function createRenderer(canvas, world) {
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(SKY);       // 하늘 그림을 그리기 전·못 그릴 때의 바탕색
-  scene.fog = new THREE.Fog(SKY, world.mode === 'waves' ? 90 : 110, world.mode === 'waves' ? 300 : 360);
+  scene.fog = new THREE.Fog(SKY, world.mode === 'mission' ? 90 : 110, world.mode === 'mission' ? 300 : 360);
 
   const camera = new THREE.PerspectiveCamera(CONFIG.camera.fov, 1, 0.1, 900);
 
@@ -86,9 +87,9 @@ export function createRenderer(canvas, world) {
   function viewFor(t) {
     let v = views.get(t.id);
     if (!v) {
-      const key = t.kind === 'player' ? 'player' : t.kind === 'target' ? 'target' : t.enemyType;
-      // 생김새: 내 탱크는 고른 차종, 적은 빌려 쓰는 차체 종류 (표적은 중형)
-      const style = t.kind === 'player' ? world.tankKey : t.def ? t.def.body : 'medium';
+      const key = t.kind === 'player' ? 'player' : t.kind === 'ally' ? 'ally' : t.kind === 'target' ? 'target' : t.enemyType;
+      // 생김새: 내 탱크는 고른 차종, 아군·적은 빌려 쓰는 차체 종류 (표적은 중형)
+      const style = t.kind === 'player' ? world.tankKey : t.kind === 'ally' ? t.adef.body : t.def ? t.def.body : 'medium';
       // 실사풍 모델이 준비됐으면 그것으로, 아니면 코드 조립 모델로 (준비되는 대로 바꿔 그린다)
       const model = MODEL_NAMES.includes(style) ? style : null;
       v = (model && makeModelVehicle(model, t.cfg, key)) || makeVehicleMesh(t.cfg, PALETTE[key] || PALETTE.main, style);
@@ -150,6 +151,60 @@ export function createRenderer(canvas, world) {
   scene.add(scrapInst, beamInst);
 
   const fx = new Particles(scene, CONFIG.perf.maxParticles);
+
+  // ── 미션 표시: 기지(고리·빛기둥·깃발) · 정찰 범위 · 집중 사격 표시 ──
+  const LM = CONFIG.look.mission;
+  const cEnemy = new THREE.Color(LM.enemyColor), cOwn = new THREE.Color(LM.ownColor);
+  let base = null, recon = null, focusMark = null;
+  if (world.mission) {
+    const b = world.mission.base;
+    const flat = (inner, outer, color, opacity) => {
+      const m = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 64).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3 }));
+      m.position.y = 0.06;
+      return m;
+    };
+    const ring = flat(b.r - LM.ringWidth, b.r, LM.enemyColor, 0.85);
+    ring.position.set(b.x, 0.06, b.z);
+    // 점령 게이지: 가운데에서 바깥으로 차오르는 원판
+    const fill = new THREE.Mesh(new THREE.CircleGeometry(b.r - LM.ringWidth, 48).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: LM.ownColor, transparent: true, opacity: 0.2, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+    fill.position.set(b.x, 0.05, b.z); fill.visible = false;
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(LM.beamRadius, LM.beamRadius * 1.6, LM.beamHeight, 10, 1, true).translate(0, LM.beamHeight / 2, 0),
+      new THREE.MeshBasicMaterial({ color: LM.enemyColor, transparent: true, opacity: LM.beamOpacity, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+    beam.position.set(b.x, 0, b.z);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, LM.poleHeight, 6).translate(0, LM.poleHeight / 2, 0), new THREE.MeshStandardMaterial({ color: 0x4a4640, roughness: 0.8 }));
+    pole.position.set(b.x, 0, b.z); pole.castShadow = true;
+    const flag = new THREE.Mesh(new THREE.PlaneGeometry(LM.flag[0], LM.flag[1]).translate(LM.flag[0] / 2 + 0.12, 0, 0),
+      new THREE.MeshBasicMaterial({ color: LM.enemyColor, side: THREE.DoubleSide }));
+    flag.position.set(b.x, LM.poleHeight - LM.flag[1] / 2 - 0.2, b.z);
+    scene.add(ring, fill, beam, pole, flag);
+    base = { ring, fill, beam, flag, col: new THREE.Color(), shown: -1 };
+
+    recon = flat(0.94, 1, LM.reconColor, LM.reconOpacity);        // 반지름 1 → 실제 반지름으로 늘린다
+    recon.visible = false; scene.add(recon);
+    focusMark = new THREE.Mesh(new THREE.ConeGeometry(LM.focusSize * 0.5, LM.focusSize, 4).rotateX(Math.PI),
+      new THREE.MeshBasicMaterial({ color: LM.focusColor, transparent: true, opacity: 0.9, depthTest: false, fog: false }));
+    focusMark.visible = false; focusMark.renderOrder = 5; scene.add(focusMark);
+  }
+  let reconT = 0;
+
+  // ── 폭발 충격파 고리 (땅 위로 퍼지며 사라진다) ──
+  const SW = CONFIG.feel.shockwave;
+  const shockGeo = new THREE.RingGeometry(0.86, 1, 40).rotateX(-Math.PI / 2);
+  const shocks = [];
+  for (let i = 0; i < SW.count; i++) {
+    const m = new THREE.Mesh(shockGeo, new THREE.MeshBasicMaterial({ color: LM.shockColor, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    m.visible = false; scene.add(m);
+    shocks.push({ m, t: 0, r: 1 });
+  }
+  let shockIdx = 0;
+  function shockwave(pos, radius) {
+    const s = shocks[shockIdx]; shockIdx = (shockIdx + 1) % shocks.length;
+    s.t = SW.time; s.r = radius;
+    s.m.position.set(pos[0], Math.max(0.12, Math.min(pos[1], 1.2)), pos[2]);
+    s.m.scale.setScalar(0.5); s.m.visible = true;
+  }
 
   // ── 무한궤도 자국 ──
   const marks = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.6, 0.55).rotateX(-Math.PI / 2),
@@ -264,11 +319,14 @@ export function createRenderer(canvas, world) {
       }
       case 'explosion':
         if (near < 25) kick(0.3);
+        shockwave(ev.pos, SW.radius);
         for (let i = 0; i < 24; i++) fx.spawnFire(ev.pos, null, 9, 0.45, 1.3);
         for (let i = 0; i < 12; i++) fx.spawnSmoke(ev.pos, [0, 4, 0], 1.8, 3.2, 0x4d4640);
         break;
       case 'destroyed':
-        if (near < 40) kick(0.25);
+        if (ev.byPlayer && ev.id !== p.id) kick(CONFIG.feel.shakeKill);
+        else if (near < 40) kick(0.25);
+        shockwave(ev.pos, SW.killRadius);
         for (let i = 0; i < 36; i++) fx.spawnFire(ev.pos, null, 10, 0.6, 1.6);
         for (let i = 0; i < 18; i++) fx.spawnDebris(ev.pos, 12, 0x3b3530);
         if (ev.enemyType === 'boss') {
@@ -290,8 +348,16 @@ export function createRenderer(canvas, world) {
         for (let i = 0; i < 9; i++) fx.spawnSmoke(ev.pos, [0, 1.5, 0], 1.6, 2.6, col);
         break;
       }
-      case 'spawn':
+      case 'spawn': case 'allySpawn':
         for (let i = 0; i < 6; i++) fx.spawnSmoke(ev.pos, [0, 1, 0], 1.4, 1.8, 0xcdb68e);
+        break;
+      case 'reconOn':
+        if (recon) { recon.position.set(ev.pos[0], 0.07, ev.pos[2]); recon.scale.setScalar(ev.radius); recon.visible = true; reconT = ev.time; }
+        break;
+      case 'reconOff': if (recon) { recon.visible = false; reconT = 0; } break;
+      case 'support': shockwave(ev.pos, SW.radius); break;
+      case 'captured':
+        for (let i = 0; i < 30; i++) fx.spawnSpark([ev.pos[0] + rs(6), 1 + Math.random() * 6, ev.pos[2] + rs(6)], 9, 0x8dff9a);
         break;
       case 'pickup':
         for (let i = 0; i < 14; i++) fx.spawnSpark(ev.pos, 6, ev.kind === 'repair' ? 0x8dff9a : 0xffe070);
@@ -316,7 +382,7 @@ export function createRenderer(canvas, world) {
   function sync(dt) {
     const p = world.player;
     seen.clear();
-    for (const t of [world.player, ...world.targets, ...world.enemies]) {
+    for (const t of [world.player, ...world.allies, ...world.targets, ...world.enemies]) {
       seen.add(t.id);
       const v = viewFor(t);
       v.group.position.set(t.x, 0, t.z);
@@ -367,7 +433,8 @@ export function createRenderer(canvas, world) {
         v.laser.visible = warn;
         if (warn) {
           const m = muzzlePos(t);
-          const tx = p.x, ty = p.cfg.hull.y + 0.3, tz = p.z;
+          const aim = t.ai.target || p;              // 겨누고 있는 상대 (나 또는 아군)
+          const tx = aim.x, ty = aim.cfg.hull.y + 0.3, tz = aim.z;
           const len = Math.hypot(tx - m[0], ty - m[1], tz - m[2]);
           v.laser.position.set(m[0], m[1], m[2]);
           v.laser.lookAt(tx, ty, tz);
@@ -390,7 +457,7 @@ export function createRenderer(canvas, world) {
       v.group.rotation.y = d.yaw;
       if (!v.model) v.rotors.rotation.y += dt * 40;      // 실사풍 드론의 프로펠러는 아래 spinDroneRotors 가 한꺼번에 돌린다
       const armed = d.fuse >= 0;
-      v.light.material.color.setHex(armed && Math.floor(performance.now() / 70) % 2 ? 0xffffff : 0xff2a1a);
+      v.light.material.color.setHex(armed && Math.floor(performance.now() / 70) % 2 ? 0xffffff : d.team === 'player' ? LM.allyDrone : LM.enemyDrone);
       v.light.scale.setScalar(armed ? 1.8 : 1);
     }
     spinDroneRotors(dt);
@@ -451,14 +518,15 @@ export function createRenderer(canvas, world) {
 
     // 포탄 · 예광탄
     let n = 0;
-    tmpO.scale.set(1, 1, 1);
     for (const s of world.shells) {
+      tmpO.scale.set(1, 1, s.owner === p.id ? CONFIG.feel.shellTrail : 1);     // 내 포탄은 길게 (어디로 가는지 보이게)
       tmpO.position.set(...s.pos);
       tmpO.lookAt(s.pos[0] + s.vel[0], s.pos[1] + s.vel[1], s.pos[2] + s.vel[2]);
       tmpO.updateMatrix(); shellInst.setMatrixAt(n++, tmpO.matrix);
     }
     shellInst.count = n; shellInst.instanceMatrix.needsUpdate = true;
     n = 0;
+    tmpO.scale.set(1, 1, 1);
     for (const tr of world.tracers) {
       tmpO.position.set(...tr.pos);
       tmpO.lookAt(tr.pos[0] + tr.vel[0], tr.pos[1] + tr.vel[1], tr.pos[2] + tr.vel[2]);
@@ -475,6 +543,33 @@ export function createRenderer(canvas, world) {
       if (flashT <= 0) { flash.visible = false; flashLight.intensity = 0; }
     }
     if (shake > 0) shake = Math.max(0, shake - dt);
+
+    // 충격파 고리
+    for (const s of shocks) {
+      if (s.t <= 0) continue;
+      s.t -= dt;
+      const k = Math.max(0, s.t / SW.time);
+      s.m.scale.setScalar(s.r * (1 - k * k));
+      s.m.material.opacity = 0.75 * k;
+      if (s.t <= 0) s.m.visible = false;
+    }
+    // 기지: 점령할수록 적의 색 → 우리 색
+    if (base) {
+      const M = world.mission, c = Math.round(M.capture * 100);
+      if (c !== base.shown) {
+        base.shown = c;
+        base.col.copy(cEnemy).lerp(cOwn, M.capture);
+        base.ring.material.color.copy(base.col); base.beam.material.color.copy(base.col); base.flag.material.color.copy(base.col);
+        base.fill.visible = M.capture > 0;
+        base.fill.scale.setScalar(Math.max(0.01, Math.sqrt(M.capture)));
+      }
+      base.ring.material.opacity = M.contested && M.inBase ? 0.45 + 0.4 * Math.abs(Math.sin(performance.now() / 150)) : 0.85;
+      base.flag.rotation.y = Math.sin(performance.now() / 700) * 0.25;
+      if (reconT > 0) { reconT -= dt; recon.material.opacity = LM.reconOpacity * (0.6 + 0.4 * Math.abs(Math.sin(performance.now() / 300))); if (reconT <= 0) recon.visible = false; }
+      const f = M.focus.id != null ? world.enemies.find((e) => e.id === M.focus.id && e.alive) : null;
+      focusMark.visible = !!f;
+      if (f) { focusMark.position.set(f.x, LM.focusHeight + Math.sin(performance.now() / 160) * 0.4, f.z); focusMark.rotation.y += dt * 3; }
+    }
 
     fx.update(dt, camera);
     sun.target.position.set(p.x, 0, p.z);
@@ -520,9 +615,8 @@ function buildRoads(scene, roads, aniso) {
   scene.add(road);
   // 가운데 점선 (전부 한 덩어리)
   const dashes = [];
-  for (let a = -95; a <= 95; a += 8) {
-    if (Math.abs(a) < 8) continue;
-    dashes.push(flatRect(0, 0.03, a, 0.3, 3.5), flatRect(a, 0.03, 0, 3.5, 0.3));
+  for (const [x, z, , l, yaw = 0] of roads) {
+    for (let a = -l / 2 + 5; a <= l / 2 - 5; a += 8) dashes.push(flatRect(x + Math.sin(yaw) * a, 0.03, z + Math.cos(yaw) * a, 0.3, 3.5, yaw));
   }
   scene.add(new THREE.Mesh(joinGeos(dashes), new THREE.MeshBasicMaterial({ color: 0xe6dcc6, transparent: true, opacity: 0.5, polygonOffset: true, polygonOffsetFactor: -2 })));
 }

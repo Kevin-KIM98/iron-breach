@@ -6,7 +6,7 @@ export const CONFIG = {
 
   world: {
     halfSize: 130,          // 사격장 경계 (±130m)
-    mapHalf: 100,           // 폐허의 교차로 경계 (±100m → 200×200m)
+    mapHalf: 100,           // 미션 전장 경계 (±100m → 200×200m)
     gravity: 9.8,
   },
 
@@ -68,8 +68,14 @@ export const CONFIG = {
   crate: { hp: 50 },
 
   feel: {
-    hitstop: 0.05,
-    shakeFire: 0.35, shakeHit: 0.25, shakeDuration: 0.15,
+    hitstop: 0.06,
+    shakeFire: 0.35, shakeHit: 0.38, shakeDuration: 0.15,
+    shakeKill: 0.7,                      // 내가 격파했을 때 카메라 흔들림
+    // 타격감(기지 탈환 미션 때 강화): 내가 격파하면 time 초(실제 시간) 동안 게임이 scale 배속으로 느려진다
+    killSlow: { time: 0.45, scale: 0.3 },
+    hitMark: 0.22, killMark: 0.55,       // 조준점 명중 표시(✕)가 보이는 시간: 명중 / 격파
+    shockwave: { count: 4, time: 0.45, radius: 9, killRadius: 15 },   // 폭발 충격파 고리: 동시 개수 · 퍼지는 시간 · 반지름(일반 / 격파)
+    shellTrail: 3.2,                     // 내 포탄을 이 배수만큼 길게 그린다 (어디로 날아가는지 보이게)
     recoil: 0.45,
     // 차체 흔들림(화면 전용): 쏘면 포 반대쪽으로 살짝 들렸다가 돌아온다. 맞아도 흔들린다
     hullKick: 1.1, hullHitKick: 0.8,     // 발사 / 피격 때 주는 회전 속도 (rad/s)
@@ -88,7 +94,7 @@ export const CONFIG = {
     maxVoices: 22,                   // 동시에 나는 효과음 수 (폰 성능 보호)
     engineVol: 0.15, trackVol: 0.05, droneVol: 0.2,
     enginePitch: { light: 1.25, medium: 1.0, heavy: 0.8 },   // 탱크별 엔진 음높이
-    vibrate: { fire: 25, hit: 45 },  // 폰 진동 길이(ms) — 안드로이드만 지원
+    vibrate: { fire: 25, hit: 45, hitEnemy: 18, kill: [0, 45, 40, 90] },  // 폰 진동 길이(ms) — 안드로이드만 지원. hitEnemy = 내가 맞혔을 때, kill = 격파(쉬었다 한 번 더)
   },
 
   // ── M4: 표면 텍스처 (Higgsfield 로 만든 이음새 없는 타일). tile = 타일 한 장이 덮는 길이(m)
@@ -127,9 +133,19 @@ export const CONFIG = {
       // 적·표적은 같은 모델을 색만 바꿔 쓴다: 채도(sat)·색 곱(tint)·밝기(gain)
       enemy: { sat: 0.18, tint: [0.94, 0.99, 1.06], gain: 1.12 },
       // 종류별 색 곱 (내 탱크·보스는 원래 색 그대로). bossSub = 보스 보조 포탑
-      color: { player: 0xffffff, target: 0xe6c48e, scout: 0xffffff, main: 0xd8dce0, heavy: 0xb4b9bf, atgun: 0xcfc9b4, boss: 0xffffff, bossSub: 0xb08a80 },
+      color: { player: 0xffffff, ally: 0xd6e6c0, target: 0xe6c48e, scout: 0xffffff, main: 0xd8dce0, heavy: 0xb4b9bf, atgun: 0xcfc9b4, boss: 0xffffff, bossSub: 0xb08a80 },
       wreck: 0x6e6862,                                // 격파된 실사풍 모델에 곱하는 그을음 색
       subModel: 'light',                              // 보스 보조 포탑으로 줄여 쓰는 모델
+    },
+    // 기지 탈환 미션의 화면 표시 (장식): 기지 고리·깃발·빛기둥, 정찰 범위, 집중 사격 표시, 드론 불빛
+    mission: {
+      enemyColor: 0xff5a3c, ownColor: 0x6dff8a,       // 기지 색: 적의 것 → 점령할수록 우리 색
+      ringWidth: 0.9, beamHeight: 34, beamRadius: 1.1, beamOpacity: 0.22,
+      poleHeight: 10, flag: [3.6, 2.2],
+      reconColor: 0x5ad0ff, reconOpacity: 0.55,
+      focusColor: 0xffe14a, focusSize: 2.2, focusHeight: 6.5,
+      allyDrone: 0x5ad0ff, enemyDrone: 0xff2a1a,      // 드론 불빛
+      shockColor: 0xffd9a0,
     },
   },
 
@@ -162,11 +178,9 @@ export const CONFIG = {
     drone: { name: '자폭 드론', hp: 40, damage: 40, speed: 20, splash: 4, splashMin: 0.6, trigger: 3, fuse: 0.5, cruiseY: 4.5, diveDist: 15, scrap: 5,
       hw: 0.6, hh: 0.3, hl: 0.6 },
   },
-  // ── M3: 보스 「요새전차」 (웨이브 5·10·15) ──
+  // ── M3: 보스 「요새전차」 (웨이브 방식에서는 5·10·15 웨이브 — 지금은 미션 10 용으로 규칙만 남겨 둠) ──
   // 포탑 3개: 가운데 주포탑(enemies.boss 의 damage·reload) + 앞쪽 좌우 보조 포탑 2개(sub)
   boss: {
-    waves: [5, 10, 15],
-    escortBase: 2, escortPerWave: 0.34,         // 호위 주력 전차 수 = 2 + n/3 (내림: 3 / 5 / 7대). 처음 4 + n/2
     holdDist: 40,                               // 이 거리까지 다가온 뒤 정면을 내 쪽으로 돌리며 버틴다
     closeDist: 9,                               // 벽에 가려 내가 안 보이면 여기까지 더 밀고 들어온다
     engine: { w: 3.2, h: 1.3, l: 1.4, y: 1.55, overlap: 0.15, mul: 2.0 },   // 뒤쪽 엔진 블록: 주포 직격 피해 ×2
@@ -201,35 +215,88 @@ export const CONFIG = {
     probeDist: 9,           // 장애물 감지 거리
     probeAngle: 40,         // 좌우 탐색 각도
     stuckCheck: 2.0, stuckMove: 1.0, reverseTime: 1.2,
+    detourTime: 2.5, detourAngle: 75,   // 끼었다가 후진한 뒤 이 시간(초) 동안 이 각도(°)만큼 옆으로 돌아간다
     wreckMax: 10,           // 잔해 최대 개수 (넘으면 오래된 것부터 사라짐)
     maxShooters: 2,         // 동시에 나를 쏠 수 있는 적 전차 수 (가까운 순, 대전차포 제외) — 밸런스용
                             // 보스도 한 자리를 차지한다(항상 우선) → 보스가 나를 보고 있으면 호위는 1대만 쏜다
   },
 
-  // 난이도: 웨이브 1 → 15 로 선형 변화
+  // 난이도: 미션 난이도 1 → levels 로 선형 변화
   difficulty: {
-    aimErrStart: 10, aimErrEnd: 4,          // 쉬운 난이도: 처음 8 → 2
-    reactStart: 1.4, reactEnd: 0.8,         // 처음 1.0 → 0.4
-    lead: [[1, 0], [6, 0.3], [11, 0.6]],    // 처음 [5, 0.5] · [10, 0.8]   // [이 웨이브부터, 예측 조준 비율]
+    levels: 10,
+    aimErrStart: 10, aimErrEnd: 4,          // 적의 조준 오차(°)
+    reactStart: 1.4, reactEnd: 0.8,         // 발견 후 첫 발사까지(초)
+    lead: [[1, 0], [4, 0.3], [8, 0.6]],     // [이 난이도부터, 예측 조준 비율]
   },
 
-  waves: {
-    max: 15,
-    firstDelay: 5,          // 첫 웨이브까지 대기
-    breakTime: 20,          // 웨이브 사이 정비 시간
-    baseCount: 3, perWave: 1.0,   // 쉬운 난이도: 적 수 3 + n (처음 4 + 1.6n)
-    maxField: 10,           // 필드 동시 최대 (처음 16)
-    spawnInterval: 3,
-    scoutShare: 0.3,
-    heavyFrom: 4, heavyShare: 0.1, heavyShareGrow: 0.02, heavyShareMax: 0.3,
-    atgunFrom: 3, atgunEvery: 4, atgunMax: 3,
-    droneFrom: 6, droneShare: 0.15,
-    noWreckBonus: 50,
+  // ── M5: 기지 탈환 미션 ─────────────────────────────────
+  // 아군 전차: body = 빌려 쓰는 차체, cost = 배치 점수. sight 안에서 직접 보거나 「발견」된 적을 range 안에서 쏜다
+  allies: {
+    types: {
+      light: { name: '경전차', role: '앞에서 적을 발견', body: 'light', cost: 1, hp: 200, damage: 15, reload: 1.6, maxSpeed: 14, turnRate: 70, turretRate: 80,
+        sight: 120, range: 70, aimErr: 6 },
+      medium: { name: '중형전차', role: '균형', body: 'medium', cost: 2, hp: 360, damage: 28, reload: 2.6, maxSpeed: 10, turnRate: 50, turretRate: 55,
+        sight: 90, range: 95, aimErr: 5 },
+      heavy: { name: '중전차', role: '뒤에서 원거리 사격', body: 'heavy', cost: 3, hp: 600, damage: 55, reload: 4.0, maxSpeed: 6, turnRate: 32, turretRate: 32,
+        sight: 75, range: 140, aimErr: 3.5 },
+    },
+    react: 1.0, lead: 0.8,       // 발견 후 첫 발사까지(초) · 움직이는 적을 예측 조준하는 비율
+    enemyAimMul: 0.6,            // 적이 아군을 쏠 때의 조준 오차 배수 (난이도의 큰 오차는 내 탱크를 봐주는 숫자라서, 아군에게는 더 잘 맞힌다)
+    spotTime: 3,                 // 누가 본 적은 이 시간(초) 동안 「발견」 상태 (계속 보면 유지)
+    playerSight: 150,            // 내 탱크가 적을 발견하는 거리
+    losChecks: 4,                // 한 번에 시야를 확인하는 적 수 (가까운 순) — 성능 보호
+    holdReturn: 5,               // 자리 사수: 자리에서 이만큼(m) 벗어나면 돌아간다
+    advanceStop: 0.75,           // 전진: 적이 사거리의 이 비율 안에 보이면 멈춰서 쏜다
+    advanceRing: 0.55,           // 전진: 적이 안 보이면 기지 원 반지름의 이 비율 지점까지 들어간다
+    focusTime: 12, focusRadius: 12,   // 집중 사격: 지속 시간(초) · 조준점에서 이 거리 안의 적을 지정
   },
 
-  pickups: { repair: 0.3, ammo: 3, radius: 3.2, perBreak: { repair: 2, ammo: 1 } },
+  // 미션: deploy = 배치 포인트, support = 드론 지원 횟수(0 = 그 미션에서는 못 씀), diff = 적 난이도(1~10)
+  // reward = 기본 보상 스크랩, starBonus = 별 하나당 추가, starLosses·starTime = 별을 주는 아군 손실 상한·시간(초)
+  missions: {
+    maxAllies: 6, maxEnemies: 12,        // 화면에 동시에 나오는 상한 (성능)
+    capture: { radius: 16, time: 10, decay: 0.04 },   // 기지 원 반지름(m) · 가득 채우는 시간(초) · 원 밖에서 초당 줄어드는 비율
+    guard: { leash: 30, scoutLeash: 60, postStop: 3, rally: 0.5 },   // 적이 자기 자리에서 나오는 거리(주력·중전차 / 정찰) · 자리 도착 판정 · 점령당할 때 모이는 곳(기지 반지름 비율)
+    repeatMul: 0.5,                      // 이미 깬 미션을 다시 깨면 보상에 곱한다
+    list: [
+      { name: '전초 기지', sub: '정찰대가 지키는 작은 기지. 배치와 점령을 익힌다', deploy: 4, support: { recon: 0, strike: 0 }, diff: 1,
+        reward: 120, starBonus: 40, starLosses: 1, starTime: 240 },
+      { name: '폐허 방어선', sub: '폐허 뒤에 숨은 방어선. 정찰 드론으로 먼저 찾는다', deploy: 5, support: { recon: 2, strike: 0 }, diff: 2,
+        reward: 180, starBonus: 60, starLosses: 1, starTime: 300 },
+      { name: '포대 고지', sub: '대전차포 3문이 길목을 지킨다. 자폭 드론으로 포대를 먼저 없앤다', deploy: 6, support: { recon: 2, strike: 2 }, diff: 3,
+        reward: 260, starBonus: 80, starLosses: 2, starTime: 360 },
+    ],
+  },
 
-  // ── M3: 정비소 (웨이브 사이 정비 시간에만 열린다) ──
+  // 드론 지원 (내가 조준한 곳으로 보낸다). cooldown = 재사용 대기(초)
+  support: {
+    spawnBack: 45,               // 내 탱크 뒤쪽 이 거리에서 날아온다
+    recon: { name: '정찰 드론', cooldown: 18, radius: 45, time: 15, speed: 34, y: 15, orbit: 10, orbitRate: 0.9 },
+    // 자폭 드론: 노린 적에게 damage 를 그대로 주고, 주변에는 splashDamage 를 범위 피해로 준다
+    strike: { name: '자폭 드론 편대', cooldown: 22, count: 3, radius: 16, damage: 220, splashDamage: 120, splash: 6.5, splashMin: 0.4, speed: 27, y: 8, spread: 5,
+      diveDist: 20, diveRate: 12, trigger: 2.2, retarget: 0.3 },
+    hp: 30,                      // 아군 드론 체력 (적의 포탄에 맞으면 떨어진다)
+  },
+
+  // 조준 도움: lead = 예측 조준 표시(움직이는 적), assist = 조준 보정 각도(°)
+  aim: {
+    assistTouch: 3.5, assistPc: 2.0,     // 조준점이 적의 예측 지점에서 이 각도 안이면 포가 그 지점을 겨눈다 (폰 기본 켬 · PC 기본 끔)
+    sightMul: 0.4,                       // 조준경(줌) 중에는 각도를 이만큼 줄인다
+    maxDist: 220,                        // 이 거리 밖의 적은 잡지 않는다
+    leadShow: 9, leadMinSpeed: 1.5,      // 예측 표시: 조준점에서 이 각도 안 · 이 속도(m/s) 이상으로 움직이는 적만
+    leadIters: 3,
+  },
+
+  // 지휘 업그레이드 (정비소). 가격 = cost + costStep × 현재 단계
+  command: {
+    deploy: { name: '배치 포인트', cost: 150, costStep: 100, max: 3, points: 1 },          // 배치 포인트 +1
+    drone: { name: '드론 지원', cost: 120, costStep: 80, max: 2, charges: 1 },             // 그 미션에서 쓸 수 있는 드론 +1회
+    ally: { name: '아군 강화', cost: 120, costStep: 80, max: 3, hp: 0.12, damage: 0.12 },  // 아군 체력·피해 +12%
+  },
+
+  pickups: { repair: 0.3, ammo: 3, radius: 3.2 },   // 보급 상자: 체력 30% 회복 · 고폭탄 +3 (자리는 미션 맵에 정해져 있다)
+
+  // ── M3: 정비소 (미션 사이 — 시작 화면·배치 화면에서 연다) ──
   // 가격 = cost + costStep × 현재 단계. 효과는 단계마다 기본 능력치에 더해진다 (5단계 = +50%)
   upgrades: {
     armor: { name: '장갑 강화', cost: 80, costStep: 40, max: 5, hp: 0.10 },            // 최대 체력 +10%
@@ -237,13 +304,8 @@ export const CONFIG = {
     gun: { name: '포 강화', cost: 100, costStep: 50, max: 5, damage: 0.10 },           // 피해 +10%
     engine: { name: '엔진', cost: 70, costStep: 35, max: 4, speed: 0.07, turret: 0.10 }, // 속도 +7%, 포탑 회전 +10%
   },
-  shop: {
-    repair: { name: '수리', cost: 60, perWave: 1 },       // 체력 전부 회복, 웨이브당 1회
-    he: { name: '고폭탄 묶음', cost: 50, amount: 5 },     // 고폭탄 +5발, 제한 없음
-  },
-
-  // 탱크 해금: 이 웨이브를 클리어하면 정비소에서 바꿔 탈 수 있다 (업그레이드 단계는 유지)
-  unlocks: { light: 5, heavy: 10 },
+  // 탱크 해금: 이 미션을 클리어하면 정비소에서 바꿔 탈 수 있다 (업그레이드 단계는 유지)
+  unlocks: { light: 1, heavy: 3 },
 
   // ── M3: 스크랩 (적을 격파하면 땅에 떨어지고, 가까이 가면 빨려와 흡수된다) ──
   scrap: {
