@@ -96,6 +96,18 @@ export const CONFIG = {
     road: { url: 'textures/road.jpg', tile: 10, color: 0x796d61 },
     wall: { url: 'textures/wall.jpg', tile: 5, color: 0xba9d7b },
     skyline: { count: 46, near: 150, far: 215 },    // 맵 밖 멀리 보이는 폐허 실루엣 (웨이브 맵)
+    // 실사풍 3D 모델 (models/ 폴더, tools/models/build.mjs 로 만든다). 못 불러오면 코드 조립 모델(js/models.js)로 그린다
+    models: {
+      dir: 'models/', names: ['light', 'medium', 'heavy', 'boss'], texSize: 1024,
+      roughness: 0.82, metalness: 0.08,
+      maxBytes: 2500000,                              // 모델 파일 전체(받는 양) 상한
+      // 적·표적은 같은 모델을 색만 바꿔 쓴다: 채도(sat)·색 곱(tint)·밝기(gain)
+      enemy: { sat: 0.18, tint: [0.94, 0.99, 1.06], gain: 1.12 },
+      // 종류별 색 곱 (내 탱크·보스는 원래 색 그대로). bossSub = 보스 보조 포탑
+      color: { player: 0xffffff, target: 0xe6c48e, scout: 0xffffff, main: 0xd8dce0, heavy: 0xb4b9bf, boss: 0xffffff, bossSub: 0xb08a80 },
+      wreck: 0x6e6862,                                // 격파된 실사풍 모델에 곱하는 그을음 색
+      subModel: 'light',                              // 보스 보조 포탑으로 줄여 쓰는 모델
+    },
   },
 
   camera: {
@@ -105,7 +117,7 @@ export const CONFIG = {
     minPitch: -25, maxPitch: 35,
   },
 
-  perf: { maxParticles: 300, trackMarks: 200, maxTracers: 60, maxCalls: 250, maxTriangles: 400000, tankTriangles: 6000, modelOverhang: 0.4,
+  perf: { maxParticles: 300, trackMarks: 200, maxTracers: 60, maxCalls: 250, maxTriangles: 400000, tankTriangles: 9000, modelOverhang: 0.4,
     fpsInterval: 0.5, fpsWarn: 30 },   // ?fps 표시: 0.5초마다 갱신, 30 아래면 주황색
 
   // ── M2: 적 ─────────────────────────────────────────────

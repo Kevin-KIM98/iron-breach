@@ -207,13 +207,19 @@ function buildAtGun(g, turret, gunPivot, barrel, cfg, body, dark, mk) {
 }
 
 // 보스 「요새전차」: 보조 포탑 2개 + 뒤쪽 엔진 블록(빛나는 약점) + 덧장갑
-export function addBossParts(v, cfg, [body, dark]) {
-  const mk = (geo) => { const m = new THREE.Mesh(geo, v.mat); m.castShadow = true; m.receiveShadow = true; return m; };
+export function addBossParts(v, cfg, [body, dark], makeSub = null) {
+  // 실사풍 모델(v.model)은 재질에 그림이 입혀져 있어 덧부품에 못 쓴다 → 덧부품용 재질을 따로 두고 v.tints 에 올린다 (격파 때 같이 그을리게)
+  let mat = v.mat;
+  if (v.model) { mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0.2, flatShading: true }); v.tints.push([mat, 0xffffff]); }
+  const mk = (geo) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; m.receiveShadow = true; return m; };
   const S = cfg.sub, E = cfg.engine, h = cfg.hull;
   v.subs = S.mounts.map(([ox, oz]) => {
     const g = new THREE.Group();
     g.position.set(ox, S.y, oz);
-    g.add(mk(merge([
+    // 보조 포탑: 실사풍 모델이 있으면 그것을 줄여 쓰고(makeSub), 없으면 코드로 조립한다. g 의 첫 자식이 반동으로 밀리는 덩어리다
+    const real = makeSub && makeSub(S);
+    if (real) { g.add(real.obj); v.tints.push([real.mat, real.color]); }
+    else g.add(mk(merge([
       { geo: taper(S.w, S.l, S.w * 0.72, S.l * 0.7, S.h), color: body },
       { geo: C(0.2, 0.2, 0.06, 8), color: dark, pos: [0, S.h / 2 + 0.03, -S.l * 0.1] },
       { geo: C(0.09, 0.11, S.gunLength, 8), color: dark, pos: [0, 0, S.l / 2 + S.gunLength / 2 - 0.2], rot: ALONG_Z },
@@ -230,9 +236,12 @@ export function addBossParts(v, cfg, [body, dark]) {
     { geo: C(0.22, 0.22, 1.2, 8), color: STEEL, pos: [E.w / 2 - 0.4, E.y + E.h / 2 + 0.5, ez] },
     // 보조 포탑 받침대 · 위쪽 장갑판 · 옆 치마
     ...S.mounts.map(([ox, oz]) => ({ geo: B(S.w + 0.5, S.y - S.h / 2 - top + 0.3, S.l + 0.5), color: dark, pos: [ox, (S.y - S.h / 2 + top) / 2 - 0.15, oz] })),
-    { geo: B(h.w * 0.7, 0.35, h.l * 0.45), color: body, pos: [0, top + 0.1, -h.l * 0.2] },
-    { geo: B(0.25, h.h * 0.5, h.l * 0.9), color: dark, pos: [-h.w / 2 - 0.05, h.y + 0.1, 0] },
-    { geo: B(0.25, h.h * 0.5, h.l * 0.9), color: dark, pos: [h.w / 2 + 0.05, h.y + 0.1, 0] },
+    // 위쪽 장갑판 · 옆 치마는 코드 조립 모델에만 (실사풍 모델에는 이미 있다)
+    ...(v.model ? [] : [
+      { geo: B(h.w * 0.7, 0.35, h.l * 0.45), color: body, pos: [0, top + 0.1, -h.l * 0.2] },
+      { geo: B(0.25, h.h * 0.5, h.l * 0.9), color: dark, pos: [-h.w / 2 - 0.05, h.y + 0.1, 0] },
+      { geo: B(0.25, h.h * 0.5, h.l * 0.9), color: dark, pos: [h.w / 2 + 0.05, h.y + 0.1, 0] },
+    ]),
   ])));
   // 엔진 방열판: 뒤에서 보면 빨갛게 빛난다 (여기를 쏘라는 표시)
   const glow = new THREE.Mesh(merge([0, 1, 2, 3].map((i) => ({

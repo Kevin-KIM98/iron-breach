@@ -1,0 +1,17 @@
+# 3D 모델 만들기
+
+게임이 쓰는 실사풍 탱크 모델(`models/`)을 원본에서 다시 만드는 도구입니다.
+
+```
+node tools/models/build.mjs            # 4종 전부
+node tools/models/build.mjs heavy      # 한 종만
+```
+
+필요: `python3`, `numpy`, `Pillow`.
+
+- `src/이름.glb` — Higgsfield(그림 → 3D)로 만든 원본 모델. `src/이름.jpg` 는 그때 쓴 기준 그림.
+- `specs/이름.json` — 원본을 어디서 자를지(포탑 높이 `ty`, 포탑 범위 `x0·x1·z0`, 포신 시작 `gz` 등). 길이를 1로 맞춘 좌표.
+- `convert.py` — 차체·포탑·포신으로 자르고, `js/config.js` 의 판정 상자에 맞게 늘이고 줄인 뒤 `models/이름.json·bin·jpg` 로 저장.
+- `slices.py <glb> <높이>` — 자를 위치를 정할 때 단면 크기를 찍어 보는 도구.
+
+판정 상자 숫자(`hull`·`turret`·`gunLength`)를 바꾸면 반드시 다시 돌립니다. 안 돌리면 `node test/sim.test.mjs` 가 실패로 알려 줍니다.

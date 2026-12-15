@@ -17,6 +17,8 @@ import { createFpsMeter, fpsLine } from '../js/fpsmeter.js';
 import * as THREE from '../vendor/three/three.module.js';
 import { makeVehicleMesh, addBossParts, makeDroneMesh } from '../js/models.js';
 import { enemyCfg } from '../js/sim/core.js';
+import { decodeModel, partBounds, modelFit, recolor } from '../js/modelformat.js';
+import { statSync } from 'node:fs';
 
 const DT = 1 / CONFIG.sim.hz;
 let pass = 0, fail = 0;
@@ -1094,7 +1096,62 @@ console.log('\n[M4 탱크 모델 — 생김새와 판정이 어긋나지 않는�
     `${tris(at.group)} ${tris(dr.group)}`);
   // 최악 장면(웨이브 15 보스: 적 16 + 내 탱크) 을 전부 가장 무거운 모델로 쳐도 삼각형 상한의 일부
   const worst = Math.max(...list.map(([, cfg, style, boss]) => { const v = makeVehicleMesh(cfg, col, style); if (boss) addBossParts(v, cfg, col); return tris(v.group); }));
-  check('탱크 17대가 모두 가장 무거운 모델이어도 삼각형 상한의 1/4 이하', worst * 17 <= CONFIG.perf.maxTriangles / 4, `${worst * 17}`);
+  check('코드 조립 탱크 17대가 모두 가장 무거운 모델이어도 삼각형 상한의 1/4 이하', worst * 17 <= CONFIG.perf.maxTriangles / 4, `${worst * 17}`);
+}
+
+console.log('\n[실사풍 3D 모델 (models/) — 파일이 온전하고 판정과 어긋나지 않는다]');
+{
+  const M = CONFIG.look.models, over = CONFIG.perf.modelOverhang;
+  const dir = new URL('../' + M.dir, import.meta.url);
+  let bytes = 0, maxTris = 0;
+  const seen = new Set();
+  for (const name of M.names) {
+    const file = (ext) => new URL(name + ext, dir);
+    const have = ['.json', '.bin', '.jpg'].every((e) => existsSync(file(e)));
+    check(`${name}: 모델 파일 3개(json·bin·jpg)가 있다`, have);
+    if (!have) continue;
+    bytes += ['.json', '.bin', '.jpg'].reduce((a, e) => a + statSync(file(e)).size, 0);
+    const meta = JSON.parse(readFileSync(file('.json'), 'utf8'));
+    const raw = readFileSync(file('.bin'));
+    const parts = decodeModel(meta, raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
+    const fit = modelFit(CONFIG, name), h = fit.hull, tu = fit.turret;
+    // 판정 상자 숫자를 바꾸고 모델을 다시 만들지 않으면 여기서 걸린다
+    check(`${name}: 만들 때 쓴 판정 크기가 지금 config 와 같다 (다르면 node tools/models/build.mjs)`, JSON.stringify(meta.fit) === JSON.stringify(fit));
+    const n = parts.hull.tris + parts.turret.tris + parts.gun.tris;
+    maxTris = Math.max(maxTris, n); seen.add(n);
+    const idxOk = Object.values(parts).every((p) => p.idx.length === p.tris * 3 && Math.max(...p.idx) < p.pos.length / 3
+      && p.nor.every((v) => Math.abs(v) <= 1.001) && p.uv.every((v) => v >= 0 && v <= 1));
+    const hb = partBounds(parts.hull), tb = partBounds(parts.turret), gb = partBounds(parts.gun);
+    const top = h.y + h.h / 2;
+    const hullOk = Math.abs(hb.max[0] - h.w / 2) <= over && Math.abs(hb.min[0] + h.w / 2) <= over && Math.abs(hb.max[2] - h.l / 2) <= over && Math.abs(hb.min[2] + h.l / 2) <= over
+      && Math.abs(hb.min[1]) < 0.01 && Math.abs(hb.max[1] - top) <= over;
+    const turOk = Math.abs(tb.max[0] - tu.w / 2) <= over && Math.abs(tb.min[0] + tu.w / 2) <= over && Math.abs(tb.max[2] - tu.l / 2) <= over && Math.abs(tb.min[2] + tu.l / 2) <= over
+      && Math.abs(tb.max[1] - tu.h / 2) <= over && Math.abs(tb.min[1] + tu.h / 2) <= over;
+    check(`${name}: 삼각형 ${n}개 ≤ ${CONFIG.perf.tankTriangles}, 자료가 온전하고 차체·포탑이 판정 상자와 ${over}m 안에서 맞는다`,
+      n > 1000 && n <= CONFIG.perf.tankTriangles && n === meta.tris && idxOk && hullOk && turOk,
+      `tris ${n} idx ${idxOk} hull ${[...hb.min, ...hb.max].map((x) => x.toFixed(2))} turret ${[...tb.min, ...tb.max].map((x) => x.toFixed(2))}`);
+    // 포신: 기울임 축에서 시작해 포구가 정확히 gunLength (sim 의 muzzlePos 와 같은 자리), 좌우·위아래로 치우치지 않는다
+    check(`${name}: 포신 끝이 시뮬레이션의 포구 위치와 같다 (오차 5cm 이내)`,
+      Math.abs(gb.max[2] - fit.gunLength) <= 0.05 && gb.min[2] < 0.6 && gb.min[2] > -0.6 && Math.abs(gb.max[0] + gb.min[0]) < 0.2 && gb.max[1] < 0.6 && gb.min[1] > -0.8,
+      `gun ${[...gb.min, ...gb.max].map((x) => x.toFixed(2))} L ${fit.gunLength}`);
+  }
+  check('모델 4종의 생김새가 서로 다르다', seen.size === M.names.length, [...seen].join(' '));
+  check(`받는 양(모델 파일 전체) ≤ ${(M.maxBytes / 1e6).toFixed(1)}MB`, bytes > 0 && bytes <= M.maxBytes, `${bytes}`);
+  // 최악 장면(웨이브 15 보스: 적 16 + 내 탱크)을 전부 가장 무거운 모델로 쳐도 삼각형 상한의 절반 이하 (그림자까지 두 번 그려도 상한 안)
+  check('실사풍 탱크 17대가 모두 가장 무거운 모델이어도 삼각형 상한의 절반 이하', maxTris * 17 <= CONFIG.perf.maxTriangles / 2, `${maxTris * 17}`);
+  check('모든 차체 종류(경·중형·중전차·보스)에 실사풍 모델이 있다',
+    [...Object.keys(CONFIG.tanks), ...['scout', 'main', 'heavy', 'boss'].map((k) => CONFIG.enemies[k].body)].every((b) => M.names.includes(b)) && M.names.includes(M.subModel));
+  // 파일이 깨졌으면 조용히 이상한 모양을 그리지 않고 거절한다 (→ 코드 조립 모델로 대신 그림)
+  let rejected = 0;
+  try { decodeModel({ v: 2, bytes: 8, parts: {} }, new ArrayBuffer(4)); } catch { rejected++; }
+  try { decodeModel({ v: 1, bytes: 4, parts: {} }, new ArrayBuffer(4)); } catch { rejected++; }
+  check('크기·버전이 다른 모델 파일은 거절한다', rejected === 2);
+  // 적 색 바꾸기: 올리브색이 회색 쪽으로 (채도가 줄고), 투명도는 그대로
+  const px = recolor(new Uint8ClampedArray([110, 120, 70, 255, 0, 0, 0, 255, 250, 250, 250, 200]), M.enemy);
+  const spread = (i) => Math.max(px[i], px[i + 1], px[i + 2]) - Math.min(px[i], px[i + 1], px[i + 2]);
+  check('적 색 바꾸기: 채도가 크게 줄고 검정은 검정, 넘치지 않고 투명도는 그대로', spread(0) < 20 && px[0] > 60 && px[4] === 0 && px[8] <= 255 && px[3] === 255 && px[11] === 200,
+    [...px].join(','));
+  check('종류별 색 곱이 모두 정해져 있다', ['player', 'target', 'scout', 'main', 'heavy', 'boss', 'bossSub'].every((k) => Number.isFinite(M.color[k])));
 }
 
 console.log('\n[M4 성능 표시 (?fps)]');

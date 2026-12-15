@@ -4,10 +4,13 @@ import { CONFIG } from './config.js';
 import { turretPivot, muzzlePos } from './sim/world.js';
 import { DEG, dirFromYawPitch, clamp } from './sim/math.js';
 import { makeVehicleMesh, addBossParts, makeDroneMesh, makePickupMesh } from './models.js';
+import { requestAllModels, onModelReady, makeModelVehicle, makeModelSubTurret } from './modelassets.js';
 
 const SKY = 0xe6c8a2;      // 컨셉 그림의 따뜻한 오후 하늘
 const SKY_COLOR = new THREE.Color(SKY);
 const IS_TOUCH = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+
+const MODEL_NAMES = CONFIG.look.models.names;
 
 const PALETTE = {
   player: [0x5d6b3a, 0x46512b],
@@ -90,7 +93,10 @@ export function createRenderer(canvas, world) {
       const key = t.kind === 'player' ? 'player' : t.kind === 'target' ? 'target' : t.enemyType;
       // 생김새: 내 탱크는 고른 차종, 적은 빌려 쓰는 차체 종류 (표적은 중형)
       const style = t.kind === 'player' ? world.tankKey : t.def ? t.def.body : 'medium';
-      v = makeVehicleMesh(t.cfg, PALETTE[key] || PALETTE.main, style);
+      // 실사풍 모델이 준비됐으면 그것으로, 아니면 코드 조립 모델로 (준비되는 대로 바꿔 그린다)
+      const model = MODEL_NAMES.includes(style) ? style : null;
+      v = (model && makeModelVehicle(model, t.cfg, key)) || makeVehicleMesh(t.cfg, PALETTE[key] || PALETTE.main, style);
+      if (model && !v.model) v.waiting = model;
       v.group.rotation.order = 'YXZ';          // 방향(Y)을 먼저 돌리고 그 위에서 앞뒤·좌우로 기울인다
       v.tilt = { x: 0, z: 0, vx: 0, vz: 0 };
       scene.add(v.group);
@@ -100,10 +106,23 @@ export function createRenderer(canvas, world) {
           new THREE.MeshBasicMaterial({ color: 0xff2a1a, transparent: true, opacity: 0.8, depthWrite: false }));
         laser.visible = false; scene.add(laser); v.laser = laser;
       }
-      if (t.subs) addBossParts(v, t.cfg, PALETTE.boss);
+      if (t.subs) addBossParts(v, t.cfg, PALETTE.boss, v.model ? makeModelSubTurret : null);
     }
     return v;
   }
+
+  // 차량 그림 하나를 지운다 (다음 sync 에서 다시 만들어진다). 여러 탱크가 같이 쓰는 모델 도형은 남긴다
+  function dropView(id) {
+    const v = views.get(id);
+    if (!v) return;
+    scene.remove(v.group);
+    if (v.laser) scene.remove(v.laser);
+    v.group.traverse((o) => { if (o.geometry && !o.geometry.userData.shared) o.geometry.dispose(); });
+    for (const [m] of v.tints || [[v.mat]]) m.dispose();
+    views.delete(id);
+  }
+  requestAllModels();
+  onModelReady((name) => { for (const [id, v] of views) if (v.waiting === name) dropView(id); });
 
   // ── 포탄 · 예광탄 ──
   const shellInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.09, 0.09, 1.8, 6).rotateX(Math.PI / 2),
@@ -273,13 +292,7 @@ export function createRenderer(canvas, world) {
         break;
       case 'tankSwap': {
         // 내 탱크 모양을 새 탱크로 다시 만든다 (다음 sync 에서 생성)
-        const v = views.get(p.id);
-        if (v) {
-          scene.remove(v.group);
-          v.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
-          v.mat.dispose();
-          views.delete(p.id);
-        }
+        dropView(p.id);
         for (let i = 0; i < 10; i++) fx.spawnSmoke([p.x, 1, p.z], [0, 1.5, 0], 1.6, 1.4, 0xcdb68e);
         break;
       }
@@ -328,7 +341,8 @@ export function createRenderer(canvas, world) {
       const dead = !t.alive;
       if (dead !== v.dead) {
         v.dead = dead;
-        v.mat.color.setHex(dead ? 0x2a2622 : 0xffffff);
+        const soot = v.model ? CONFIG.look.models.wreck : 0x2a2622;      // 그림이 입혀진 모델은 원래 어두워서 덜 어둡게 곱한다
+        for (const [m, c] of v.tints || [[v.mat, 0xffffff]]) m.color.setHex(dead ? soot : c);
       }
       if (dead) {
         v.turret.position.y = v.turretY + t.pop.y;
@@ -357,7 +371,7 @@ export function createRenderer(canvas, world) {
       }
     }
     for (const [id, v] of views) {
-      if (!seen.has(id)) { scene.remove(v.group); if (v.laser) scene.remove(v.laser); views.delete(id); }
+      if (!seen.has(id)) dropView(id);
     }
 
     // 드론
