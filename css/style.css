@@ -243,3 +243,7 @@ body.touch.boss #toast { top: 154px; font-size: 15px; }   /* 폰: 보스 체력 
 #fps.show { display: block; }
 #fps.warn { color: #ffb060; }
 body.touch #fps { font-size: 10px; bottom: 4px; }
+
+/* 플레이 중 화면 오류 알림 (게임은 계속된다) */
+#runErr { position: fixed; left: 50%; top: 8px; transform: translateX(-50%); display: none; max-width: 92vw; padding: 6px 12px; border-radius: 8px; background: rgba(60,10,6,.88); color: #ffd9d0; font: 600 12px/1.45 system-ui, sans-serif; z-index: 60; pointer-events: none; text-align: center; }
+#runErr.show { display: block; }

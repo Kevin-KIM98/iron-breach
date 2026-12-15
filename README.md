@@ -68,7 +68,7 @@ GitHub Pages를 켜면(Settings → Pages → main 브랜치) 주소 하나로 P
 ```bash
 node test/sim.test.mjs
 ```
-시뮬레이션만 따로 돌려 완료 기준을 확인합니다 (현재 245개 — 탱크 모델 크기·실사풍 모델 파일·배경·효과음 대응·텍스처 파일 검사 포함).
+시뮬레이션만 따로 돌려 완료 기준을 확인합니다 (현재 251개 — 탱크 모델 크기·실사풍 모델 파일·배경·효과음 대응·텍스처 파일 검사 포함).
 
 화면 검수용 주소: `index.html?test&god#waves` — 시작 화면 없이 무적으로 바로 시작합니다. `&fps` 를 붙이면 성능 숫자도 같이 보입니다.
 
@@ -95,8 +95,10 @@ js/fpsmeter.js   ?fps 성능 표시 계산
 js/ui.js         HUD · 정비소 화면
 js/input.js      키보드·마우스·터치
 js/main.js       고정 타임스텝 루프
+js/guard.js      한 부분의 오류가 게임 전체를 멈추지 않게 감싸기
 textures/        지형 텍스처 3장 (모래·도로·벽)
 models/          실사풍 3D 모델 (경·중형·중전차·보스·대전차포 + 통짜 모델 드론·바위·폐허 건물: json·bin·jpg)
+tools/stamp.mjs  판 번호 찍기 (js·css 를 고친 뒤 커밋 전에) — node tools/stamp.mjs
 tools/models/    모델 다시 만들기 (원본 GLB·기준 그림·변환 도구) — node tools/models/build.mjs
 vendor/three/    three.js r187 (three.module.js + three.core.js)
 ```

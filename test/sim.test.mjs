@@ -1245,6 +1245,28 @@ console.log('\n[실사풍 3D 모델 (models/) — 파일이 온전하고 판정�
     [L.sky.w, L.sky.h, L.sky.cloudCover, S.groundSeg, S.dunes.step, S.pebbles, S.scorch, S.wallSeg, L.skyline.ruins, L.skyline.boxTile, L.skyline.towerMaxH].every(Number.isFinite));
 }
 
+console.log('\n[멈춤 방지 — 한 부분의 오류가 게임 전체를 세우지 않는다 · 파일이 섞여 받아지지 않는다]');
+{
+  const { createGuard } = await import('../js/guard.js');
+  const told = [];
+  const guard = createGuard((label, e) => told.push(`${label}:${e.message}`), 2);
+  let after = 0;
+  for (let i = 0; i < 5; i++) { guard('화면', () => { throw new Error('boom'); }); guard('HUD', () => { after++; }); }
+  check('오류가 난 부분 다음 부분은 매 프레임 그대로 돈다', after === 5 && guard('값', () => 7) === 7 && guard('화면', () => { throw new Error('boom'); }) === undefined);
+  check('같은 오류는 한 번만 알린다', told.length === 1 && told[0] === '화면:boom' && guard.count() === 6, told.join(' '));
+  guard('소리', () => { throw new Error('a'); }); guard('소리', () => { throw new Error('b'); });
+  check('서로 다른 오류도 정한 수(2)까지만 알린다 (화면을 글로 덮지 않게)', told.length === 2, told.join(' '));
+  const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  check('게임 루프: 다음 프레임 예약이 오류와 무관하게 실행되고, 화면·소리·HUD 가 각각 감싸져 있다',
+    /function frame\(now\) \{\s*guard\('진행', \(\) => tick\(now\)\);\s*requestAnimationFrame\(frame\);\s*\}/.test(main)
+    && ["guard('화면', () => R.sync(dt))", "guard('그리기', () => R.render())", "guard('연출', () => R.onEvent(ev))", "guard('HUD', () => ui.update("].every((t) => main.includes(t)));
+  // 판 번호: index.html 에 찍힌 번호·모듈 목록이 지금 파일과 같다 (js·css 를 고치고 안 찍으면 여기서 걸린다)
+  const { currentStamp, readStamp } = await import('../tools/stamp.mjs');
+  const now = currentStamp(), html = readStamp();
+  check('index.html 의 판 번호가 지금 js·css 와 같다 (다르면 node tools/stamp.mjs)', !!html && html.version === now.version && html.cssVersion === now.version, `${html && html.version} vs ${now.version}`);
+  check('판 번호를 붙여 받는 모듈 목록이 js/ 의 모든 파일과 같다', !!html && JSON.stringify(html.files) === JSON.stringify(now.files) && now.files.includes('js/sim/core.js') && now.files.length >= 20);
+}
+
 console.log('\n[M4 성능 표시 (?fps)]');
 {
   const P = CONFIG.perf;

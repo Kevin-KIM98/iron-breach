@@ -8,6 +8,7 @@ import { createUI } from './ui.js';
 import { canShop, buy, swapTank } from './sim/shop.js';
 import { createAudio } from './audio.js';
 import { createFpsMeter, fpsLine } from './fpsmeter.js';
+import { createGuard } from './guard.js';
 
 const params = new URLSearchParams(location.search);
 const TEST = params.has('test');
@@ -143,7 +144,19 @@ let endTimer = -1;
 
 const castBack = (origin, dir, len) => castRay(world, origin, dir, len, world.player.id);
 
+// 한 부분(화면·소리·HUD)에서 오류가 나도 조작과 게임 진행은 멈추지 않게 한다. 오류 내용은 화면 위쪽에 한 번 보여 준다 (폰에서 캡처해 알릴 수 있게)
+const runErr = $('runErr');
+const guard = createGuard((label, e) => {
+  console.error('[IRON BREACH]', label, e);
+  if (runErr) { runErr.textContent = `화면 오류(${label}): ${e && e.message} — 게임은 계속됩니다. 이 글을 캡처해 알려 주세요.`; runErr.classList.add('show'); }
+});
+
 function frame(now) {
+  guard('진행', () => tick(now));
+  requestAnimationFrame(frame);
+}
+
+function tick(now) {
   const rawDt = (now - last) / 1000;
   const dt = Math.min(0.1, rawDt);
   last = now;
@@ -199,25 +212,24 @@ function frame(now) {
 
   const ear = { x: world.player.x, z: world.player.z, yaw: aimYaw, playerId: world.player.id };
   for (const ev of world.events) {
-    R.onEvent(ev); ui.onEvent(ev); audio.onEvent(ev, ear);
+    guard('연출', () => R.onEvent(ev)); guard('HUD', () => ui.onEvent(ev)); guard('소리', () => audio.onEvent(ev, ear));
     if (ev.type === 'gameOver') endTimer = ev.won ? 2.5 : 2.0;
     if (ev.type === 'unlock' || ev.type === 'tankSwap') storeSave();
   }
   world.events.length = 0;
   if (endTimer > 0) { endTimer -= dt; if (endTimer <= 0) showResult(world.state === 'won'); }
 
-  audio.update(world, (inp.locked || TEST) && !shopOpen, !!inp.forward);
-  R.sync(dt);
-  R.render();
+  guard('소리', () => audio.update(world, (inp.locked || TEST) && !shopOpen, !!inp.forward));
+  guard('화면', () => R.sync(dt));
+  guard('그리기', () => R.render());
   const pred = world.player.alive ? predictImpact(world, world.player) : null;
-  ui.update(dt, R.camera, aimYaw, pred, aimDist, sight);
+  guard('HUD', () => ui.update(dt, R.camera, aimYaw, pred, aimDist, sight));
 
   stats.frames++;
   if (fpsEl) {
     const m = fpsMeter.tick(rawDt);
     if (m) { const l = fpsLine(m, window.__IB.info(), CONFIG.perf); stats.fps = m.fps; fpsEl.textContent = l.text; fpsEl.classList.toggle('warn', l.warn); }
   }
-  requestAnimationFrame(frame);
 }
 
 function blankInput() {
@@ -230,7 +242,7 @@ const fpsEl = params.has('fps') ? $('fps') : null;
 const fpsMeter = createFpsMeter(CONFIG.perf.fpsInterval);
 if (fpsEl) fpsEl.classList.add('show');
 window.__IB = {
-  world, R, stats, audio,
+  world, R, stats, audio, guard,
   setInput(v) { testInput = v; },
   openShop, closeShop,
   get shopOpen() { return shopOpen; },

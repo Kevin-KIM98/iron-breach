@@ -50,7 +50,8 @@ export function requestModel(name) {
     a.image = image;
     a.tris = meta.tris;
     a.status = 'ready';
-    for (const fn of listeners) fn(name);
+    // 받은 것을 알린다. 듣는 쪽 하나가 오류를 내도 모델은 '준비됨' 그대로이고 나머지에게도 알린다
+    for (const fn of listeners) { try { fn(name); } catch (e) { console.error('[IRON BREACH] 모델 적용 중 오류:', name, e); } }
   })().catch((e) => { a.status = 'failed'; console.warn('[IRON BREACH] 3D 모델을 쓰지 못해 기본 모델로 그립니다:', name, e.message); });
 }
 
