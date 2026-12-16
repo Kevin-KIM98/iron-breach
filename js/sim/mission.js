@@ -51,7 +51,8 @@ export function deployUsed(world) {
 }
 
 // 자리 i 에 아군을 놓는다. 반환 { ok, why } — why: closed 전투 중 · taken 이미 있음 · full 최대 대수 · points 포인트 부족
-export function deployAlly(world, i, type) {
+// opts.wanted = 처음에 고른 전차(더 싼 전차로 바꿔 놓았을 때) · opts.auto = 추천 배치가 놓음
+export function deployAlly(world, i, type, opts = {}) {
   const M = world.mission, def = CONFIG.allies.types[type];
   const slot = M && M.slots[i];
   let why = null;
@@ -63,7 +64,7 @@ export function deployAlly(world, i, type) {
   if (why) { emit(world, { type: 'deployDenied', slot: i, ally: type, why }); return { ok: false, why }; }
   const a = spawnAlly(world, type, slot.x, slot.z, slot.yaw, i);
   slot.type = type; slot.id = a.id;
-  emit(world, { type: 'deployed', slot: i, ally: type, id: a.id, pos: [slot.x, 1, slot.z] });
+  emit(world, { type: 'deployed', slot: i, ally: type, id: a.id, pos: [slot.x, 1, slot.z], wanted: opts.wanted || null, auto: !!opts.auto });
   return { ok: true, why: null };
 }
 
@@ -83,22 +84,59 @@ export function clearDeploy(world) {
   M.slots.forEach((s, i) => { if (s.type) undeployAlly(world, i, true); });
 }
 
+// 고른 전차가 남은 포인트에 안 맞으면 더 싼 전차로 (중전차 → 중형 → 경)
+const CHEAPER = { heavy: ['heavy', 'medium', 'light'], medium: ['medium', 'light'], light: ['light'] };
+const fitType = (world, type) => {
+  const left = deployPoints(world) - deployUsed(world);
+  return (CHEAPER[type] || [type]).find((t) => CONFIG.allies.types[t] && CONFIG.allies.types[t].cost <= left) || null;
+};
+// 추천 순서: 뒤(중전차 자리) · 앞(경전차 자리) · 가운데를 번갈아
+function slotOrder(M) {
+  const rows = { rear: [], front: [], mid: [] };
+  for (const s of M.slots) rows[s.row].push(s);
+  const order = [];
+  for (let k = 0; k < M.slots.length; k++) for (const r of ['rear', 'front', 'mid']) if (rows[r][k]) order.push(rows[r][k]);
+  return order;
+}
+
+// 지도에서 자리를 눌렀을 때: 아군이 있으면 빼고, 비었으면 놓는다 (포인트가 모자라면 더 싼 전차로)
+// 반환 { ok, why, type, removed }
+export function placeAlly(world, i, type) {
+  const M = world.mission, slot = M && M.slots[i];
+  if (!M || M.phase !== 'deploy' || !slot || !slot.type) {
+    const pick = M && M.phase === 'deploy' ? fitType(world, type) || type : type;
+    const r = deployAlly(world, i, pick, { wanted: pick !== type ? type : null });
+    return { ...r, type: r.ok ? pick : null, removed: false };
+  }
+  return { ...undeployAlly(world, i), type: null, removed: true };
+}
+
+// 전차 카드를 눌렀을 때: 그 전차에 맞는 빈 자리(없으면 아무 빈 자리)에 바로 놓는다
+export function placeNext(world, type) {
+  const M = world.mission;
+  if (!M || M.phase !== 'deploy') return deployAlly(world, -1, type);
+  const free = slotOrder(M).filter((s) => !s.type);
+  if (!free.length || world.allies.length >= CONFIG.missions.maxAllies) {
+    emit(world, { type: 'deployDenied', slot: -1, ally: type, why: 'full' });
+    return { ok: false, why: 'full', type: null };
+  }
+  const pick = fitType(world, type);
+  if (!pick) return { ...deployAlly(world, free[0].i, type), type: null };
+  const slot = free.find((s) => s.hint === pick) || free[0];
+  const r = deployAlly(world, slot.i, pick, { wanted: pick !== type ? type : null });
+  return { ...r, type: r.ok ? pick : null, slot: slot.i };
+}
+
 // 추천 배치: 뒤에 중전차(원거리), 앞에 경전차(발견), 가운데 중형전차 순으로 포인트가 되는 만큼
 export function autoDeploy(world) {
   const M = world.mission;
   if (!M || M.phase !== 'deploy') return 0;
   clearDeploy(world);
-  const rows = { rear: [], front: [], mid: [] };
-  for (const s of M.slots) rows[s.row].push(s);
-  const order = [];
-  for (let k = 0; k < M.slots.length; k++) for (const r of ['rear', 'front', 'mid']) if (rows[r][k]) order.push(rows[r][k]);
-  const cheaper = { heavy: ['heavy', 'medium', 'light'], medium: ['medium', 'light'], light: ['light'] };
   let n = 0;
-  for (const s of order) {
-    const left = deployPoints(world) - deployUsed(world);
-    if (left <= 0 || world.allies.length >= CONFIG.missions.maxAllies) break;
-    const type = cheaper[s.hint].find((t) => CONFIG.allies.types[t].cost <= left);
-    if (type && deployAlly(world, s.i, type).ok) n++;
+  for (const s of slotOrder(M)) {
+    if (deployPoints(world) - deployUsed(world) <= 0 || world.allies.length >= CONFIG.missions.maxAllies) break;
+    const type = fitType(world, s.hint);
+    if (type && deployAlly(world, s.i, type, { auto: true }).ok) n++;
   }
   return n;
 }

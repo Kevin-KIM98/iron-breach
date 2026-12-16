@@ -6,9 +6,9 @@ const $ = (id) => document.getElementById(id);
 const stars = (n) => '★'.repeat(n) + '☆'.repeat(3 - n);
 const mmss = (t) => `${Math.floor(t / 60)}분 ${String(Math.floor(t % 60)).padStart(2, '0')}초`;
 const SHORT = { light: '경', medium: '중형', heavy: '중전' };
-const DENY = { points: '배치 포인트가 모자랍니다', taken: '이미 아군이 있는 자리입니다', closed: '전투 중에는 바꿀 수 없습니다' };
+const DENY = { points: '배치 포인트가 모자랍니다 — 지도의 아군을 눌러 빼세요', taken: '이미 아군이 있는 자리입니다', closed: '전투 중에는 바꿀 수 없습니다' };
 
-// save.stars = 미션별 최고 별 수. handlers: onMission(n) · onPlace(slot, type) · onRemove(slot) · onAuto · onClear · onStart · onShop · onBack
+// save.stars = 미션별 최고 별 수. handlers: onMission(n) · onPlace(slot, type) 지도의 자리 · onPick(type) 전차 카드 · onAuto · onClear · onStart · onShop · onBack
 export function createMissionUI(world, save, handlers = {}) {
   const M = world.mission;
   const el = {
@@ -46,13 +46,13 @@ export function createMissionUI(world, save, handlers = {}) {
     b.querySelector('.t span').textContent = a.name;
     b.querySelector('.pips').textContent = '●'.repeat(a.cost);
     b.querySelector('.fx').textContent = `${a.role}\n사거리 ${a.range}m · 시야 ${a.sight}m`;
-    b.addEventListener('click', () => { sel = key; refresh(); });
+    b.addEventListener('click', () => { sel = key; refresh(); if (handlers.onPick) handlers.onPick(key); });     // 카드를 누르면 빈 자리에 바로
     el.types.appendChild(b);
     typeBtns.set(key, b);
   }
   const say = (text, cls = 'bad') => {
     el.msg.textContent = text; el.msg.className = `show ${cls}`;
-    clearTimeout(msgT); msgT = setTimeout(() => el.msg.classList.remove('show'), 2200);
+    clearTimeout(msgT); msgT = setTimeout(() => el.msg.classList.remove('show'), 2600);
   };
   const d = M.def;
   el.title.textContent = `미션 ${M.n} 「${d.name}」`;
@@ -120,9 +120,8 @@ export function createMissionUI(world, save, handlers = {}) {
     const mx = (e.clientX - r.left) * W / r.width, mz = (e.clientY - r.top) * W / r.height;
     let hit = null, bd = 56;        // 손가락으로 누르기 쉽게 넉넉히 (자리끼리는 이보다 멀다)
     for (const s of M.slots) { const dd = Math.hypot(X(s.x) - mx, Z(s.z) - mz); if (dd < bd) { bd = dd; hit = s; } }
-    if (!hit) return;
-    if (hit.type) handlers.onRemove && handlers.onRemove(hit.i);
-    else handlers.onPlace && handlers.onPlace(hit.i, sel);
+    if (!hit) { say('＋ 자리를 누르세요 (전차 카드를 누르면 빈 자리에 바로 놓입니다)', 'info'); return; }
+    if (handlers.onPlace) handlers.onPlace(hit.i, sel);     // 아군이 있으면 빼고, 비었으면 놓는다
   });
   $('depAuto').addEventListener('click', () => handlers.onAuto && handlers.onAuto());
   $('depClear').addEventListener('click', () => handlers.onClear && handlers.onClear());
@@ -142,7 +141,7 @@ export function createMissionUI(world, save, handlers = {}) {
     if (sup.recon.max > 0) parts.push(`정찰 드론 ${sup.recon.max}회`);
     if (sup.strike.max > 0) parts.push(`자폭 드론 ${sup.strike.max}회`);
     if (sup.recon.max + sup.strike.max === 0) parts.push('드론 지원 없음');
-    el.brief.textContent = `${parts.join(' · ')}\n★ 점령  ★ 아군 손실 ${d.starLosses}대 이하  ★ ${Math.round(d.starTime / 60)}분 안\n지도의 ＋ 자리를 눌러 아군을 놓으세요 (다시 누르면 뺍니다)`;
+    el.brief.textContent = `${parts.join(' · ')}\n★ 점령  ★ 아군 손실 ${d.starLosses}대 이하  ★ ${Math.round(d.starTime / 60)}분 안\n전차 카드를 누르면 빈 자리에 놓입니다 · 지도의 ＋ 로 자리 지정 · 지도의 아군을 누르면 뺍니다`;
     el.shop.textContent = `정비소 (스크랩 ${world.scrap})`;
     el.start.textContent = world.allies.length ? `전투 시작 — 아군 ${world.allies.length}대` : '전투 시작 (아군 없이)';
     draw();
@@ -150,7 +149,10 @@ export function createMissionUI(world, save, handlers = {}) {
 
   function onEvent(ev) {
     if (ev.type === 'deployDenied') say(ev.why === 'full' ? `아군은 최대 ${CONFIG.missions.maxAllies}대까지 놓을 수 있습니다` : DENY[ev.why] || '놓을 수 없습니다');
-    else if (ev.type === 'deployed') say(`${CONFIG.allies.types[ev.ally].name} 배치`, 'good');
+    else if (ev.type === 'deployed' && !ev.auto) {
+      const name = CONFIG.allies.types[ev.ally].name;
+      say(ev.wanted ? `포인트가 모자라 ${name}로 놓았습니다` : `${name} 배치`, 'good');
+    }
     if (depOpen && (ev.type === 'deployed' || ev.type === 'undeployed' || ev.type === 'removed' || ev.type === 'bought')) refresh();
   }
 

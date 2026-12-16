@@ -8,7 +8,7 @@ import {
 } from '../js/sim/world.js';
 import { difficulty, spawnEnemy, spawnDrone, newAi, hasLOS, driveToward } from '../js/sim/ai.js';
 import {
-  deployAlly, undeployAlly, clearDeploy, autoDeploy, deployPoints, deployUsed, startBattle, setOrder, toggleOrder, callFocus, callSupport,
+  deployAlly, undeployAlly, placeAlly, placeNext, clearDeploy, autoDeploy, deployPoints, deployUsed, startBattle, setOrder, toggleOrder, callFocus, callSupport,
   missionResult, enemiesLeft, MISSION_COUNT,
 } from '../js/sim/mission.js';
 import { missionLayout } from '../js/sim/map.js';
@@ -418,6 +418,32 @@ console.log('\n[미션 — 배치]');
   check(`아군은 동시에 ${CONFIG.missions.maxAllies}대를 넘지 못한다`, placed === CONFIG.missions.maxAllies && !last.ok && last.why === 'full', `${placed}대`);
   clearDeploy(w);
   check('모두 빼면 처음으로 돌아간다', w.allies.length === 0 && deployUsed(w) === 0);
+}
+{
+  // 폰에서 쉽게 놓기: 카드를 누르면 빈 자리에 · 지도의 자리를 누르면 놓기/빼기 · 포인트가 모자라면 더 싼 전차로
+  const w = createWorld({ mode: 'mission', mission: 1 });
+  const M = w.mission, H = (i) => M.slots[i].hint;
+  const r1 = placeNext(w, 'heavy');
+  check('전차 카드를 누르면 그 전차에 맞는 빈 자리에 바로 놓인다', r1.ok && r1.type === 'heavy' && w.allies.length === 1 && H(r1.slot) === 'heavy');
+  const r2 = placeNext(w, 'heavy');
+  check('포인트가 모자라면 더 싼 전차로 놓고, 무엇을 골랐는지 알린다',
+    r2.ok && r2.type === 'light' && deployUsed(w) === deployPoints(w) && w.events.some(e => e.type === 'deployed' && e.ally === 'light' && e.wanted === 'heavy'));
+  const free = M.slots.find(s => !s.type);
+  const r3 = placeAlly(w, free.i, 'medium');
+  check('포인트를 다 쓰면 놓지 못하고 이유(points)를 알린다', !r3.ok && r3.why === 'points' && w.events.some(e => e.type === 'deployDenied' && e.why === 'points'));
+  const r4 = placeAlly(w, r1.slot, 'medium');
+  check('아군이 있는 자리를 누르면 뺀다', r4.ok && r4.removed && !M.slots[r1.slot].type && deployUsed(w) === 1);
+  const r5 = placeAlly(w, r1.slot, 'medium');
+  check('빈 자리를 누르면 고른 전차를 놓는다', r5.ok && r5.type === 'medium' && M.slots[r1.slot].type === 'medium');
+  clearDeploy(w);
+  let n = 0; while (placeNext(w, 'light').ok) n++;
+  const last = placeNext(w, 'light');
+  check('빈 자리가 없거나 최대 대수면 카드를 눌러도 놓이지 않는다', n === Math.min(M.slots.length, CONFIG.missions.maxAllies, deployPoints(w)) && !last.ok);
+  autoDeploy(w);
+  check('추천 배치가 놓은 아군은 auto 표시가 붙는다 (안내 문구를 한 번만 띄우려고)', w.events.filter(e => e.type === 'deployed' && e.auto).length === w.allies.length);
+  startBattle(w);
+  const r6 = placeAlly(w, M.slots.find(s => s.type).i, 'light');
+  check('전투가 시작되면 지도를 눌러도 빼거나 놓을 수 없다', !r6.ok && r6.why === 'closed' && w.allies.length > 0);
 }
 {
   let ok = true, info = [];

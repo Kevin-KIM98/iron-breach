@@ -8,7 +8,7 @@ import { createInput, IS_TOUCH } from './input.js';
 import { createUI } from './ui.js';
 import { createMissionUI } from './missionui.js';
 import { canShop, buy, swapTank } from './sim/shop.js';
-import { MISSION_COUNT, deployAlly, undeployAlly, clearDeploy, autoDeploy, startBattle, toggleOrder, callFocus, callSupport } from './sim/mission.js';
+import { MISSION_COUNT, placeAlly, placeNext, clearDeploy, autoDeploy, startBattle, toggleOrder, callFocus, callSupport } from './sim/mission.js';
 import { assistAim, leadHint, nearestToAim } from './sim/aim.js';
 import { createAudio } from './audio.js';
 import { createFpsMeter, fpsLine } from './fpsmeter.js';
@@ -88,9 +88,9 @@ try {
   ui = createUI(world, { onBuy: (key) => buy(world, key), onSwap: (key) => swapTank(world, key) });
   mui = createMissionUI(world, save, {
     onMission: (n) => go(`m${n}`),
-    onPlace: (i, type) => deployAlly(world, i, type),
-    onRemove: (i) => undeployAlly(world, i),
-    onAuto: () => { if (!autoDeploy(world)) mui.say('놓을 수 있는 아군이 없습니다'); },
+    onPlace: (i, type) => placeAlly(world, i, type),
+    onPick: (type) => placeNext(world, type),
+    onAuto: () => { if (autoDeploy(world)) { mui.refresh(); mui.say('추천 배치로 놓았습니다', 'good'); } else mui.say('놓을 수 있는 아군이 없습니다'); },
     onClear: () => { clearDeploy(world); mui.refresh(); },
     onStart: () => beginBattle(),
     onShop: () => openShop(),
@@ -139,9 +139,18 @@ input = createInput(R.renderer.domElement, (active) => {
   if (active) overlay.classList.remove('show');
   else if (!TEST && battle && world.state === 'playing' && !shopOpen) pauseScreen();
 });
+// 배치 화면: 처음 열 때 아무도 없으면 추천 배치로 채워 둔다 (그대로 시작해도 되고, 눌러서 바꿔도 된다)
+let deploySeen = false;
+function openDeploy() {
+  overlay.classList.remove('show');
+  if (!deploySeen && MODE === 'mission' && M.phase === 'deploy' && !world.allies.length) autoDeploy(world);
+  mui.openDeploy();
+  if (!deploySeen && world.allies.length) mui.say('추천 배치로 놓았습니다 — 바꾸려면 지도의 아군을 누르세요', 'good');
+  deploySeen = true;
+}
 startBtn.addEventListener('click', () => {
   if (MODE === 'range' || battle) enterPlay();
-  else { overlay.classList.remove('show'); mui.openDeploy(); }
+  else openDeploy();
 });
 $('startRange').addEventListener('click', () => go(MODE === 'range' ? `m${missionN}` : 'range'));
 $('startShop').addEventListener('click', () => openShop());
@@ -321,7 +330,7 @@ window.__IB = {
   world, R, stats, audio, guard, save,
   setInput(v) { testInput = v; },
   openShop, closeShop, beginBattle, showResult,
-  openDeploy() { overlay.classList.remove('show'); mui.openDeploy(); },
+  openDeploy,
   command(kind) { command(kind, lastCam); },
   get shopOpen() { return shopOpen; },
   info() { return { calls: R.renderer.info.render.calls, triangles: R.renderer.info.render.triangles, particles: R.fx.count }; },
@@ -330,7 +339,7 @@ window.__IB = {
 if (TEST) {
   if (params.has('god')) world.godMode = true;
   if (params.has('menu')) { /* 시작 화면 그대로 */ }
-  else if (MODE === 'mission' && params.has('deploy')) { overlay.classList.remove('show'); mui.openDeploy(); }
+  else if (MODE === 'mission' && params.has('deploy')) openDeploy();
   else {
     overlay.classList.remove('show');
     if (MODE === 'mission') { autoDeploy(world); startBattle(world); document.body.classList.add('battle'); }
