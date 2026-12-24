@@ -1517,7 +1517,20 @@ console.log('\n[M4 텍스처 파일]');
     check(`${key}: ${L.url} 이 있고, 정사각형 2의 거듭제곱 크기(최대 1024), 타일 길이가 정해져 있다`,
       ok && sz && sz[0] === sz[1] && pow2(sz[0]) && sz[0] <= 1024 && L.tile > 0 && typeof L.color === 'number', `${sz}`);
   }
-  check(`텍스처 4장 전체 용량 ${Math.round(CONFIG.perf.textureBytes / 1024)}KB 이하 (폰에서 빨리 받게)`, total > 0 && total <= CONFIG.perf.textureBytes, `${Math.round(total / 1024)}KB`);
+  // 요철(노멀) 그림: 질감마다 한 장씩, 정사각형 2의 거듭제곱(최대 512), 세기가 정해져 있다
+  for (const key of Object.keys(tiles)) {
+    const L = tiles[key], file = L.bump ? new URL(L.bump, root) : null, buf = file && existsSync(file) ? readFileSync(file) : null, sz = buf ? jpegSize(buf) : null;
+    if (buf) total += buf.length;
+    check(`${key}: 요철 그림 ${L.bump} 이 있고, 정사각형 2의 거듭제곱 크기(최대 512), 세기(relief)가 정해져 있다`,
+      !!buf && sz && sz[0] === sz[1] && pow2(sz[0]) && sz[0] <= 512 && L.relief > 0 && L.relief <= 3 && L.bump !== L.url, `${sz}`);
+  }
+  {
+    const ssrc = readFileSync(new URL('../js/scenery.js', import.meta.url), 'utf8'), msrc = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+    check('요철 그림은 색 그림과 같은 간격으로 깔고(못 받으면 요철 없이), 가장 낮은 화질까지 내려가면 끈다',
+      ssrc.includes('mat.normalMap = mat.userData.bump') && ssrc.includes('export function setRelief') && msrc.includes('R.setRelief(false)') && CONFIG.look.quality.reliefOffAtMin === true
+      && existsSync(new URL('../tools/textures/bump.py', import.meta.url)));
+  }
+  check(`텍스처 8장(질감 4 + 요철 4) 전체 용량 ${Math.round(CONFIG.perf.textureBytes / 1024)}KB 이하 (폰에서 빨리 받게)`, total > 0 && total <= CONFIG.perf.textureBytes, `${Math.round(total / 1024)}KB`);
   check('테마마다 땅 그림이 다르다 (사막 = 모래, 설원 = 눈) — 길·벽 그림은 같이 쓴다', CONFIG.look.ground.url !== CONFIG.look.themes.snow.ground.url && CONFIG.look.themes.snow.ground.url === 'textures/snow.jpg' && CONFIG.look.ground.url === 'textures/sand.jpg'
     && CONFIG.look.themes.snow.road.url === CONFIG.look.road.url && !CONFIG.look.themes.desert.ground);
 }

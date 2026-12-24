@@ -74,6 +74,7 @@ function setMuted(m) {
 // 전투 중에는 화면이 저절로 꺼지지 않게 한다 (일시정지·결과 화면에서는 풀어 준다)
 const wake = createWakeLock();
 let quality = null;      // 화질 조절기 (프레임이 떨어지면 화소 배율을 낮춘다)
+const QL = CONFIG.look.quality;
 
 const TC = CONFIG.tactics.camera;
 // 카메라가 보는 곳: 화면 가운데의 땅 (x, z) · 거리. 처음(시작·배치 화면 뒤)에는 전장 전체를 멀리서
@@ -317,7 +318,12 @@ function tick(now) {
   guard('그리기', () => R.render());
   guard('HUD', () => ui.update(dt, R.camera, T));
   // 화질: 전투 중 프레임이 떨어지면 화소 배율을 낮춘다 (멈춘 화면에서는 재지 않는다)
-  if (playing()) guard('화질', () => { const r = quality.sample(rawDt); if (r) R.setRatio(r); });
+  if (playing()) guard('화질', () => {
+    const r = quality.sample(rawDt);
+    if (!r) return;
+    R.setRatio(r);
+    if (QL.reliefOffAtMin && r <= QL.min) R.setRelief(false);      // 가장 낮은 화질까지 내려갔으면 요철 효과도 끈다
+  });
 
   stats.frames++;
   if (fpsEl) {

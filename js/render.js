@@ -6,7 +6,7 @@ import { DEG, dirFromYawPitch, clamp } from './sim/math.js';
 import { makeVehicleMesh, addBossParts, makeDroneMesh, makePickupMesh, makeSquadMesh } from './models.js';
 import { requestAllModels, onModelReady, makeModelVehicle, makeModelSubTurret, makeModelDrone, spinDroneRotors } from './modelassets.js';
 import { turretPose } from './pose.js';
-import { buildSky, buildGround, buildDunes, buildRocks, buildSkyline, buildWalls, buildDebris, buildWoods, buildScrub, lookFor, applyTile } from './scenery.js';
+import { buildSky, buildGround, buildDunes, buildRocks, buildSkyline, buildWalls, buildDebris, buildWoods, buildScrub, lookFor, applyTile, setRelief, reliefState } from './scenery.js';
 
 const SKY_COLOR = new THREE.Color(CONFIG.look.sky.horizon);      // 지평선·안개 색 (전장 모습에 따라 바뀐다)
 const IS_TOUCH = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
@@ -802,7 +802,7 @@ export function createRenderer(canvas, world) {
     if (v) v.group.visible = !on;
   }
 
-  return { renderer, scene, camera, updateCamera, updateTactical, groundAt, setSelection, markOrder, onEvent, sync, render, setSightMode, resize, setRatio, get ratio() { return ratio; }, fx, look, view };
+  return { renderer, scene, camera, updateCamera, updateTactical, groundAt, setSelection, markOrder, onEvent, sync, render, setSightMode, resize, setRatio, setRelief, reliefState, get ratio() { return ratio; }, fx, look, view };
 }
 
 function joinGeos(list) {
@@ -827,7 +827,7 @@ function flatRect(x, y, z, w, l, yaw = 0, tile = 0) {
 
 function buildRoads(scene, roads, aniso, Rd = CONFIG.look.road) {
   const mat = new THREE.MeshStandardMaterial({ color: Rd.color, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 });
-  applyTile(mat, Rd.url, 1, aniso);
+  applyTile(mat, Rd, 1, aniso);
   const road = new THREE.Mesh(joinGeos(roads.map(([x, z, w, l, yaw]) => flatRect(x, 0.015, z, w, l, yaw, Rd.tile))), mat);
   road.receiveShadow = true;
   scene.add(road);

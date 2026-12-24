@@ -66,7 +66,7 @@ export function lookFor(theme) {
     dunes: { ...L.scenery.dunes, ...T.dunes } };
 }
 // 땅 무늬(테마의 타일 그림)를 재질에 붙인다
-function groundTile(mat, look, repeat, aniso) { applyTile(mat, look.ground.url, repeat, aniso); }
+function groundTile(mat, look, repeat, aniso) { applyTile(mat, look.ground, repeat, aniso); }
 
 export function buildSky(scene, sunOff, K = CONFIG.look.sky) {
   const W = K.w, H = K.h;
@@ -97,15 +97,35 @@ export function buildSky(scene, sunOff, K = CONFIG.look.sky) {
 
 // ── 타일 텍스처: 다 받아지면 재질에 붙인다 (받기 전·실패 시에는 비슷한 단색으로 보인다) ──
 const texLoader = new THREE.TextureLoader();
-export function applyTile(mat, url, repeat, aniso) {
-  texLoader.load(url, (tex) => {
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(repeat, repeat);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = aniso;
-    mat.map = tex; mat.color.setHex(0xffffff); mat.needsUpdate = true;
-  }, undefined, () => { /* 못 받으면 단색 그대로 */ });
+// def = config.look 의 ground·road·wall (url = 색 그림, bump = 요철 그림, relief = 요철 세기)
+const reliefMats = new Set();      // 요철 그림을 붙인 재질들 (버거운 기기에서 한꺼번에 끄려고 모아 둔다)
+let reliefOn = true;
+function tileTexture(tex, repeat, aniso) {
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat, repeat);
+  tex.anisotropy = aniso;
+  return tex;
 }
+export function applyTile(mat, def, repeat, aniso) {
+  texLoader.load(def.url, (tex) => {
+    tex.colorSpace = THREE.SRGBColorSpace;
+    mat.map = tileTexture(tex, repeat, aniso); mat.color.setHex(0xffffff); mat.needsUpdate = true;
+  }, undefined, () => { /* 못 받으면 단색 그대로 */ });
+  // 요철: 빛이 비스듬히 닿는 쪽이 밝아져 표면이 울퉁불퉁해 보인다 (색 그림과 같은 간격으로 깐다)
+  if (def.bump && def.relief > 0) texLoader.load(def.bump, (tex) => {
+    mat.userData.bump = tileTexture(tex, repeat, aniso);
+    mat.normalScale.set(def.relief, def.relief);
+    reliefMats.add(mat);
+    if (reliefOn) { mat.normalMap = mat.userData.bump; mat.needsUpdate = true; }
+  }, undefined, () => { /* 못 받으면 요철 없이 */ });
+}
+// 요철 효과 켜고 끄기 (화질 조절기가 가장 낮은 단계까지 내려가면 끈다)
+export function setRelief(on) {
+  if (reliefOn === !!on) return;
+  reliefOn = !!on;
+  for (const mat of reliefMats) { mat.normalMap = reliefOn ? mat.userData.bump : null; mat.needsUpdate = true; }
+}
+export const reliefState = () => ({ on: reliefOn, mats: reliefMats.size });
 
 // ── 땅: 모래 타일 위에 큰 얼룩(밝기 차이)을 입혀 같은 무늬가 반복돼 보이지 않게 ──
 export function buildGround(scene, aniso, look = lookFor('desert')) {
@@ -385,7 +405,7 @@ export function wallColumns(w) {
 export function buildWalls(scene, list, aniso) {
   const Wl = CONFIG.look.wall, S = CONFIG.look.scenery, N = 36;
   const mat = new THREE.MeshStandardMaterial({ color: Wl.color, roughness: 0.95, vertexColors: true });
-  applyTile(mat, Wl.url, 1, aniso);
+  applyTile(mat, Wl, 1, aniso);
   const base = new THREE.BoxGeometry(1, 1, 1).toNonIndexed();
   const cols = list.map(wallColumns), total = cols.reduce((a, c) => a + c.length, 0);
   const pos = new Float32Array(total * N * 3), nor = new Float32Array(total * N * 3);

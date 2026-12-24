@@ -12,6 +12,7 @@
 - 성능 상한: 그리기 호출 ≤ 250, 삼각형 ≤ 40만, 파티클 ≤ 300, 탱크 1대 ≤ 9천 삼각형 (window.__IB.info() 또는 주소에 `?fps` 로 확인). 숫자는 config.perf.
 - 탱크 생김새: 보병 분대는 코드로 만든 병사 4명(js/models.js 의 makeSquadMesh, 판정은 config.infBody). 경·중형·중전차·보스·대전차포·드론은 실사풍 3D 모델(models/ 의 json·bin·jpg, 불러오기 js/modelassets.js · 읽기 js/modelformat.js). 모델을 받기 전·못 받았을 때는 js/models.js (코드 조립). 드론은 자르지 않는 통짜 모델이고 크기·프로펠러 자리는 config.look.models.drone. 어느 쪽이든 판정 상자(config 의 hull·turret)에서 0.4m 넘게 벗어나면 테스트가 실패한다 (예외: 대전차포의 뒤로 뻗은 다리·포 뒷부분은 판정 없는 장식, 허용 길이는 config.look.models.decor).
 - 배경(하늘·맵 둘레 언덕 지형·바위·먼 폐허·부서진 벽·잔돌·덤불·그을음·나무숲)은 js/scenery.js. 전장 테마는 사막·설원 둘(config.look.themes, 미션의 theme), 나무숲 숫자는 config.look.woods. 화면 장식일 뿐 충돌·판정은 js/sim 그대로다. 바위·폐허 건물은 models/ 의 통짜 모델(config.look.models.props). 숫자는 config.look 의 sky·scenery·skyline, 배경 삼각형 상한은 config.perf.sceneryTriangles.
+- 땅·길·벽 질감은 textures/ 의 타일 그림(모래·눈·길·벽)과 요철 그림(*_n.jpg). 질감 그림을 바꾸면 `python3 tools/textures/bump.py` 로 요철 그림을 다시 만든다. 숫자(tile·relief·용량 상한)는 config.look · config.perf.textureBytes.
 - config 의 hull·turret·gunLength 숫자를 바꾸면 `node tools/models/build.mjs` 로 models/ 를 다시 만든다 (python3 + numpy + Pillow 필요, 원본은 tools/models/src/). 안 만들면 테스트가 실패한다.
 - 소리는 js/audio.js 에서 합성한다(음원 파일 없음). 새 사건에 소리를 붙일 때는 js/sfxmap.js 의 cuesFor 와 audio.js 의 RECIPES 를 같이 고친다.
 - 게임 방식: **전술 지휘**(기획서 ⑭ — 미션 선택 → 부대 배치 → 위에서 내려다보며 전차·보병을 지휘 → 드론 → 점령 또는 매복 성공 → 별·보상). 탱크 시점(직접 조종)·사격장 화면·웨이브 서바이벌은 없앴다(기획서 ①~⑬ 의 그 내용은 지난 기록). 직접 조종·사격장의 규칙과 테스트는 js/sim 에 남아 있고, 게임은 `createWorld({ tactical: true })` 로 돈다.

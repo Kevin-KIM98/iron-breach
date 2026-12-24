@@ -101,9 +101,10 @@ export const CONFIG = {
   // ── M4: 표면 텍스처 (Higgsfield 로 만든 이음새 없는 타일). tile = 타일 한 장이 덮는 길이(m)
   look: {
     // 실사풍 타일 질감 (textures/ — 이어 붙여도 경계가 안 보이는 1024px 그림). tile = 그림 한 장이 덮는 길이(m), color = 그림을 받기 전·못 받았을 때의 색(그림의 평균색)
-    ground: { url: 'textures/sand.jpg', tile: 14, color: 0xd0a671 },
-    road: { url: 'textures/road.jpg', tile: 10, color: 0x7a7166 },
-    wall: { url: 'textures/wall.jpg', tile: 5, color: 0xb59f82 },
+    // bump = 요철(노멀) 그림 (tools/textures/bump.py 가 질감 그림에서 만든다), relief = 요철 세기 (0 = 끔)
+    ground: { url: 'textures/sand.jpg', tile: 14, color: 0xd0a671, bump: 'textures/sand_n.jpg', relief: 1.6 },
+    road: { url: 'textures/road.jpg', tile: 10, color: 0x7a7166, bump: 'textures/road_n.jpg', relief: 1.3 },
+    wall: { url: 'textures/wall.jpg', tile: 5, color: 0xb59f82, bump: 'textures/wall_n.jpg', relief: 1.5 },
     skyline: { count: 46, near: 150, far: 215,      // 맵 밖 멀리 보이는 폐허 실루엣 (웨이브 맵)
       ruins: 10, ruinMinH: 13, ruinMaxH: 24, ruinSink: 0.45, ruinColor: 0xf2e4d0,   // 그중 가까운 10채는 폐허 건물 모델 (높이 m · 땅에 묻히는 비율 · 색 곱)
       // 나머지는 창문 무늬를 입힌 상자 건물: 벽 색 · 무늬 한 장의 크기(m) · 한 장의 창문 줄 수 · 칸마다 낮아지는 비율 · 아래쪽 어둡기 · 탑 높이
@@ -152,7 +153,7 @@ export const CONFIG = {
         fog: [170, 520], pebble: 0x9a876c, scorchOpacity: 0.34 },
       snow: { sun: [78, 50, -40], sunColor: 0xfff0dc, sunPower: 2.6, hemi: [0xe6eeff, 0x8d96a6, 1.05], dust: 0xf3f6fa, dirt: 0x5e4c3c, track: [0x7b8590, 0.5],
         fog: [170, 520], pebble: 0x8b9199, scorchOpacity: 0.62, fire: 'solid',     // fire: 'solid' = 불꽃을 색 그대로 그린다 (밝은 눈밭에서는 더하는 빛이 안 보인다)
-        ground: { url: 'textures/snow.jpg', tile: 16, color: 0xdde5ef },
+        ground: { url: 'textures/snow.jpg', tile: 16, color: 0xdde5ef, bump: 'textures/snow_n.jpg', relief: 0.9 },
         road: { url: 'textures/road.jpg', tile: 10, color: 0x8f8579 },
         sky: { horizon: 0xdbe3ea, mid: 0xcfd9e4, zenith: 0x8ea4bd, sun: 0xfff6e6, cloud: 0xf6f8fb, cloudShade: 0xb9c2cd, cloudCover: 0.62, cloudAmount: 0.9, sunGlow: 0.35 },
         dunes: { color: 0xeef2f7, shade: 0.42 }, scrub: [0xf6f9fc, 0xe2e9f1, 0xf0f4f8, 0x6e6558] },
@@ -160,7 +161,7 @@ export const CONFIG = {
     // 화질: 화소 배율(높을수록 선명) — 폰도 계단 현상 없이(안티에일리어싱) ratio 로 시작하고, 프레임이 lowFps 아래로 lowTime 초 이어지면 step 씩 min 까지 낮춘다
     // highFps 이상이 highTime 초 이어지면 한 번 올려 본다. warmup·settle = 시작 직후·바꾼 직후 지켜보는 시간(초), skipDt = 이보다 긴 프레임은 세지 않는다
     quality: { ratio: 2, min: 1, step: 0.25, lowFps: 42, lowTime: 2.5, highFps: 57, highTime: 15, warmup: 3, settle: 4, skipDt: 0.25,
-      reflect: 0.45 },     // 하늘빛 반사 세기 (탱크의 쇠 표면에 하늘이 비친다, 0 = 끔)
+      reflect: 0.45, reliefOffAtMin: true },     // reliefOffAtMin = 화소 배율이 min 까지 내려가면(그래도 버거운 기기) 요철 효과도 끈다     // 하늘빛 반사 세기 (탱크의 쇠 표면에 하늘이 비친다, 0 = 끔)
     // 숲의 나무 (장식 — 숨겨 주는 규칙은 config.woods): 나무 사이 간격·흩뜨림(m), 높이, 아래쪽 반지름, 색(줄기·잎·눈 얹힌 잎), 숲 바닥 색·진하기
     woods: { spacing: 4.8, jitter: 1.7, minH: 5.5, maxH: 9, radius: 1.75, trunk: 0x4a3a2a, leaf: 0x2e4a36, snowLeaf: 0xe2eaf0, floor: 0x33402f, floorOpacity: 0.3, maxTrees: 420, roadGap: 1.5 },     // roadGap = 길 가장자리에서 이만큼(m)은 나무를 세우지 않는다
     // 폭발·연기 연출 (전술 시점에서 멀리서도 보이게 크게)
@@ -195,7 +196,7 @@ export const CONFIG = {
   },
 
   perf: { maxParticles: 300, trackMarks: 600, maxTracers: 60, maxCalls: 250, maxTriangles: 400000, tankTriangles: 9000, modelOverhang: 0.4,
-    textureBytes: 650 * 1024,   // 땅(모래·눈)·길·벽 질감 그림 4장 전체의 용량 상한
+    textureBytes: 950 * 1024,   // 땅(모래·눈)·길·벽 질감 그림 4장 + 요철 그림 4장 전체의 용량 상한
     propTriangles: 4000, sceneryTriangles: 110000,   // 통짜 모델(바위·폐허·드론) 1개 · 배경 전체(땅·언덕·바위·폐허·벽·잔돌)의 삼각형 상한
     fpsInterval: 0.5, fpsWarn: 30 },   // ?fps 표시: 0.5초마다 갱신, 30 아래면 주황색
 
