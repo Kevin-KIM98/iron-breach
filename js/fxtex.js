@@ -68,3 +68,23 @@ export function puffAtlas(kind, K = CONFIG.look.fx.puff) {
   }
   return { data, size, cell };
 }
+
+// 무한궤도 자국 한 토막의 무늬 (길이 방향으로 이어 붙는다): 가로줄 홈(궤도 마디가 눌린 자리) + 양옆으로 밀려 올라온 흙·눈
+// R = 밝기(0 = 깊게 눌린 홈 … 1 = 밀려 올라온 둔덕), G = 짙기(투명도), 양옆 끝은 0. w × h 화소, 숫자는 config.look.fx.tread
+export function treadTile(K = CONFIG.look.fx.tread) {
+  const w = K.texW, h = K.texH, data = new Uint8Array(w * h * 4), noise = makeNoise(2203);
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const u = ((i + 0.5) / w) * 2 - 1, v = (j + 0.5) / h, a = Math.abs(u);
+    // 얼룩(길이 방향으로 이어지게 두 장을 섞는다)
+    const n = noise(u * 2.5 + 7, v * 6, 2) * (1 - v) + noise(u * 2.5 + 7, (v - 1) * 6, 2) * v;
+    const inside = 1 - smooth(K.body - 0.08, K.body + 0.06, a);                                   // 궤도가 지나간 자리
+    const ridge = smooth(K.body - 0.08, K.body + 0.08, a) * (1 - smooth(0.86, 1, a));             // 옆으로 밀려난 둔덕
+    const ph = (v * K.cleats + a * K.chevron) % 1;                                                // 마디 홈 (가운데가 앞선 ∧ 모양)
+    const bar = smooth(0.1, 0.26, ph) * (1 - smooth(0.6, 0.78, ph));
+    const shade = clamp01(inside * (K.flat - K.groove * bar) + (1 - inside) * (0.5 + 0.5 * ridge) + (n - 0.5) * K.noise);
+    const alpha = clamp01((inside * (K.fill + (1 - K.fill) * bar) + (1 - inside) * K.ridge * ridge) * (0.75 + n * 0.5)) * (1 - smooth(0.8, 0.95, a));
+    const o = (j * w + i) * 4;
+    data[o] = Math.round(shade * 255); data[o + 1] = Math.round(alpha * 255); data[o + 2] = 0; data[o + 3] = 255;
+  }
+  return { data, w, h };
+}

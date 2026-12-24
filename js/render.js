@@ -6,7 +6,7 @@ import { DEG, dirFromYawPitch, clamp } from './sim/math.js';
 import { makeVehicleMesh, addBossParts, makeDroneMesh, makePickupMesh, makeSquadMesh } from './models.js';
 import { requestAllModels, onModelReady, makeModelVehicle, makeModelSubTurret, makeModelDrone, spinDroneRotors } from './modelassets.js';
 import { turretPose } from './pose.js';
-import { puffAtlas } from './fxtex.js';
+import { puffAtlas, treadTile } from './fxtex.js';
 import { buildSky, buildGround, buildDunes, buildRocks, buildSkyline, buildWalls, buildDebris, buildWoods, buildScrub, lookFor, applyTile, setRelief, reliefState } from './scenery.js';
 
 const SKY_COLOR = new THREE.Color(CONFIG.look.sky.horizon);      // 지평선·안개 색 (전장 모습에 따라 바뀐다)
@@ -279,13 +279,43 @@ export function createRenderer(canvas, world) {
     s.m.scale.setScalar(0.5); s.m.visible = true;
   }
 
-  // ── 무한궤도 자국 ──
-  const marks = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.6, 0.55).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: look.track[0], transparent: true, opacity: look.track[1], depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
-    CONFIG.perf.trackMarks);
+  // ── 무한궤도 자국: 궤도 마디가 눌린 가로줄 홈 + 양옆으로 밀려난 둔덕. 오래된 자국부터 옅어지며 사라진다 ──
+  const TK = FX.tread, TR = { ...FX.trail, ...look.trail }, MARKS = CONFIG.perf.trackMarks;
+  const markGeo = new THREE.PlaneGeometry(TK.width, TK.step).rotateX(-Math.PI / 2);
+  const markAlpha = new THREE.InstancedBufferAttribute(new Float32Array(MARKS), 1);
+  markAlpha.setUsage(THREE.DynamicDrawUsage);
+  markGeo.setAttribute('instAlpha', markAlpha);
+  const marks = new THREE.InstancedMesh(markGeo, treadMaterial(look, aniso), MARKS);
   marks.frustumCulled = false;
-  for (let i = 0; i < CONFIG.perf.trackMarks; i++) marks.setMatrixAt(i, hideM);
+  for (let i = 0; i < MARKS; i++) marks.setMatrixAt(i, hideM);
   scene.add(marks);
+  let markCount = 0;         // 지금까지 찍은 자국 수 (오래된 순서를 안다)
+  // 길 위인가 (비스듬한 길 포함): 아스팔트에는 자국이 남지 않고 먼지도 덜 난다
+  const onRoad = (x, z) => world.roads.some(([rx, rz, w, l, yaw = 0]) => {
+    const dx = x - rx, dz = z - rz, cs = Math.cos(yaw), sn = Math.sin(yaw);
+    return Math.abs(dx * cs - dz * sn) < w / 2 && Math.abs(dx * sn + dz * cs) < l / 2;
+  });
+  // 자국 한 쌍(왼쪽·오른쪽 궤도)을 찍는다
+  function stampPair(cx, cz, yaw, hw) {
+    if (onRoad(cx, cz)) return false;
+    for (const side of [-1, 1]) {
+      tmpO.position.set(cx + Math.cos(yaw) * hw * side, 0.02, cz - Math.sin(yaw) * hw * side);
+      tmpO.rotation.set(0, yaw, 0); tmpO.scale.set(1, 1, 1);
+      tmpO.updateMatrix(); marks.setMatrixAt(markIdx, tmpO.matrix);
+      markIdx = (markIdx + 1) % MARKS; markCount++;
+    }
+    tmpO.rotation.set(0, 0, 0);
+    return true;
+  }
+  // 자국의 짙기: 가장 오래된 fade 구간이 점점 옅어진다 (자국이 다 찼을 때만 — 그 전에는 모두 또렷하다)
+  function fadeMarks() {
+    const span = Math.max(1, Math.floor(MARKS * TK.fade)), full = markCount >= MARKS;
+    for (let i = 0; i < MARKS; i++) {
+      const age = (markIdx - 1 - i + MARKS) % MARKS;                 // 0 = 방금 찍은 것
+      markAlpha.array[i] = age >= markCount ? 0 : full ? Math.min(1, (MARKS - age) / span) : 1;
+    }
+    markAlpha.needsUpdate = true;
+  }
   let markIdx = 0, lastMarkOdo = 0;
 
   // ── 포구 화염 (여러 대가 같이 쏴도 보이게 몇 개를 돌려 쓴다. 빛은 하나) ──
@@ -706,22 +736,15 @@ export function createRenderer(canvas, world) {
     else if (p.odo - lastMarkOdo > 2) lastMarkOdo = p.odo - 2;
     let placed = marksDirty;
     marksDirty = false;
-    while (p.odo - lastMarkOdo > 0.5) {
-      lastMarkOdo += 0.5;
+    while (p.odo - lastMarkOdo > TK.step) {
+      lastMarkOdo += TK.step;
       const back = (p.odo - lastMarkOdo) * Math.sign(p.speed || 1);
       const cx = p.x - Math.sin(p.yaw) * back, cz = p.z - Math.cos(p.yaw) * back;
-      const hw = p.cfg.hull.w / 2 - 0.3;
-      for (const side of [-1, 1]) {
-        tmpO.position.set(cx + Math.cos(p.yaw) * hw * side, 0.02, cz - Math.sin(p.yaw) * hw * side);
-        tmpO.rotation.set(0, p.yaw, 0); tmpO.scale.set(1, 1, 1);
-        tmpO.updateMatrix(); marks.setMatrixAt(markIdx, tmpO.matrix);
-        markIdx = (markIdx + 1) % CONFIG.perf.trackMarks;
-      }
-      placed = true;
-      if (Math.abs(p.speed) > 4 && Math.random() < 0.3)
-        fx.spawnSmoke([cx - Math.sin(p.yaw) * 3, 0.4, cz - Math.cos(p.yaw) * 3], [0, 0.4, 0], 0.6, 1.3, 0xcdb68e);
+      if (stampPair(cx, cz, p.yaw, p.cfg.hull.w / 2 - TK.width / 2)) placed = true;
+      if (Math.abs(p.speed) > 4 && Math.random() < 0.6)
+        fx.spawnSmoke([cx - Math.sin(p.yaw) * 3, 0.4, cz - Math.cos(p.yaw) * 3], [0, 0.4, 0], 0.6, 1.3, look.dust);
     }
-    if (placed) marks.instanceMatrix.needsUpdate = true;
+    if (placed) { marks.instanceMatrix.needsUpdate = true; fadeMarks(); }
 
     // 포탄 · 예광탄
     let n = 0;
@@ -792,21 +815,22 @@ export function createRenderer(canvas, world) {
   // 무한궤도 자국: 움직인 만큼 뒤에 남긴다
   let marksDirty = false;
   function trackMarks(t, v) {
-    if (t.odo - v.odo > 3) v.odo = t.odo - 3;
-    const hw = t.cfg.hull.w / 2 - 0.3;
-    while (t.odo - v.odo > 0.75) {
-      v.odo += 0.75;
-      const back = (t.odo - v.odo) * Math.sign(t.speed || 1);
-      const cx = t.x - Math.sin(t.yaw) * back, cz = t.z - Math.cos(t.yaw) * back;
-      for (const side of [-1, 1]) {
-        tmpO.position.set(cx + Math.cos(t.yaw) * hw * side, 0.02, cz - Math.sin(t.yaw) * hw * side);
-        tmpO.rotation.set(0, t.yaw, 0); tmpO.scale.set(1, 1, 1.5);
-        tmpO.updateMatrix(); marks.setMatrixAt(markIdx, tmpO.matrix);
-        markIdx = (markIdx + 1) % CONFIG.perf.trackMarks;
-      }
-      marksDirty = true;
+    if (t.odo - v.odo > TK.step * 3) v.odo = t.odo - TK.step * 3;
+    const hw = t.cfg.hull.w / 2 - TK.width / 2, dir = Math.sign(t.speed || 1), sn = Math.sin(t.yaw), cs = Math.cos(t.yaw);
+    while (t.odo - v.odo > TK.step) {
+      v.odo += TK.step;
+      const back = (t.odo - v.odo) * dir;
+      const cx = t.x - sn * back, cz = t.z - cs * back;
+      const road = !stampPair(cx, cz, t.yaw, hw);
+      if (!road) marksDirty = true;
+      // 흙먼지·눈보라: 궤도가 땅을 차올린다 — 뒤쪽 양옆에서 번갈아 일어나 뒤로 흩어진다 (폭발 연기가 많을 때는 쉰다)
+      v.dustN = (v.dustN || 0) + 1;
+      if (v.dustN % TR.every || Math.abs(t.speed) < TR.minSpeed || fx.smoke.alive > fx.smoke.max * TR.busy || (road && Math.random() > TR.road)) continue;
+      const side = (v.dustN / TR.every) % 2 ? 1 : -1, rear = t.cfg.hull.l * TR.back * dir, k = Math.min(1.4, Math.abs(t.speed) / 8);
+      fx.smoke.spawn([cx - sn * rear + cs * hw * side + rs(0.3), 0.5, cz - cs * rear - sn * hw * side + rs(0.3)],
+        [-sn * dir * 1.6 + TR.wind[0] + rs(0.5), TR.rise * (0.7 + Math.random() * 0.6), -cs * dir * 1.6 + TR.wind[1] + rs(0.5)],
+        TR.size * (0.7 + k * 0.5) * (0.8 + Math.random() * 0.4), TR.life * (0.8 + Math.random() * 0.4), TR.color, { drag: 1.2, grav: 0, grow: TR.grow, fade: 0.2, dense: TR.dense * (0.6 + k * 0.4), trail: true });
     }
-    tmpO.rotation.set(0, 0, 0);
   }
 
   function render() { renderer.render(scene, camera); }
@@ -891,6 +915,25 @@ function buildRangeMarks(scene) {
       scene.add(sp);
     }
   }
+}
+
+// 무한궤도 자국의 재질: 무늬의 R 로 눌린 자리(어두운 색)와 밀려난 둔덕(밝은 색)을 가르고, 자국마다 짙기(instAlpha)를 따로 준다
+function treadMaterial(look, aniso) {
+  const a = treadTile();
+  const tex = new THREE.DataTexture(a.data, a.w, a.h, THREE.RGBAFormat);
+  tex.wrapT = THREE.RepeatWrapping; tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearMipmapLinearFilter; tex.generateMipmaps = true; tex.anisotropy = aniso;
+  tex.needsUpdate = true;
+  const mat = new THREE.MeshBasicMaterial({ transparent: true, opacity: look.track[1], depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.fxMap = { value: tex };
+    sh.uniforms.uDark = { value: new THREE.Color(look.track[0]) };
+    sh.uniforms.uLight = { value: new THREE.Color(look.trackLight) };
+    sh.vertexShader = 'attribute float instAlpha;\nvarying float vInstAlpha;\nvarying vec2 vFxUv;\n'
+      + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vInstAlpha = instAlpha;\n  vFxUv = uv;');
+    sh.fragmentShader = 'uniform sampler2D fxMap;\nuniform vec3 uDark;\nuniform vec3 uLight;\nvarying float vInstAlpha;\nvarying vec2 vFxUv;\n'
+      + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n  vec4 fxT = texture2D(fxMap, vFxUv);\n  diffuseColor.rgb = mix(uDark, uLight, fxT.r);\n  diffuseColor.a *= fxT.g * vInstAlpha;');
+  };
+  return mat;
 }
 
 // ── 파티클 풀: 불꽃(너울거리는 불꽃 덩이) / 연기(뭉게뭉게한 덩이) / 파편(작은 돌) ──

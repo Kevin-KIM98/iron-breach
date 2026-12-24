@@ -149,9 +149,11 @@ export const CONFIG = {
     // sun = 해가 있는 쪽 [x, y, z] (낮을수록 그림자가 길다), hemi = [하늘빛, 땅빛, 세기], dust = 포탄이 땅에 떨어질 때 튀는 색, dirt = 그 밑의 흙
     // track = 무한궤도 자국 [색, 진하기], fog = 전술 시점의 안개 [가까이, 멀리] (m)
     themes: {
-      desert: { sun: [55, 95, -35], sunColor: 0xffe8c4, sunPower: 2.4, hemi: [0xffeccf, 0x8a6840, 1.1], dust: 0xc4a77a, dirt: 0x8a6c48, track: [0x4a3a26, 0.32],
+      desert: { sun: [55, 95, -35], sunColor: 0xffe8c4, sunPower: 2.4, hemi: [0xffeccf, 0x8a6840, 1.1], dust: 0xc4a77a, dirt: 0x8a6c48, track: [0x5b4630, 0.62], trackLight: 0xedd0a0,      // track = 궤도 자국의 눌린 자리 색·짙기, trackLight = 밀려난 둔덕의 색
+       
         fog: [170, 520], pebble: 0x9a876c, scorchOpacity: 0.34 },
-      snow: { sun: [78, 50, -40], sunColor: 0xfff0dc, sunPower: 2.6, hemi: [0xe6eeff, 0x8d96a6, 1.05], dust: 0xf3f6fa, dirt: 0x5e4c3c, track: [0x7b8590, 0.5],
+      snow: { sun: [78, 50, -40], sunColor: 0xfff0dc, sunPower: 2.6, hemi: [0xe6eeff, 0x8d96a6, 1.05], dust: 0xf3f6fa, dirt: 0x5e4c3c, track: [0x8793a3, 0.7], trackLight: 0xffffff, trail: { life: 1.2, dense: 0.9, size: 1.6, color: 0xc8d4e4 },      // trail = 눈보라는 짙고 금방 가라앉는다
+       
         fog: [170, 520], pebble: 0x8b9199, scorchOpacity: 0.62, fire: 'solid',     // fire: 'solid' = 불꽃을 색 그대로 그린다 (밝은 눈밭에서는 더하는 빛이 안 보인다)
         ground: { url: 'textures/snow.jpg', tile: 16, color: 0xdde5ef, bump: 'textures/snow_n.jpg', relief: 0.9 },
         road: { url: 'textures/road.jpg', tile: 10, color: 0x8f8579 },
@@ -183,6 +185,14 @@ export const CONFIG = {
       core: { count: 3, size: 6.5, life: 0.32 },
       dustRing: { count: 10, speed: 15, size: 2.8, life: 1.5 },
       embers: 14,
+      // 무한궤도 자국 (js/fxtex.js 가 무늬를 계산한다): width = 궤도 폭(m), step = 한 토막 길이(m), cleats = 한 토막의 마디 홈 수, chevron = 홈이 ∧ 모양으로 꺾인 정도
+      // body = 궤도가 지나간 폭의 비율(그 바깥은 밀려난 둔덕), flat·groove = 눌린 자리의 밝기·홈이 더 어두운 정도, fill·ridge = 마디 사이·둔덕의 짙기, noise = 얼룩
+      // fade = 오래된 자국이 옅어지는 구간(전체 중 비율), texW·texH = 무늬 화소 수
+      tread: { width: 0.72, step: 1.2, cleats: 6, chevron: 0.3, body: 0.7, flat: 0.36, groove: 0.3, fill: 0.5, ridge: 0.7, noise: 0.16, fade: 0.3, texW: 32, texH: 128 },
+      // 달리는 전차 뒤의 흙먼지·눈보라 (연기 입자를 같이 쓴다): every = 자국 몇 토막마다 한 덩이, minSpeed = 이보다 느리면 안 난다(m/s)
+      // size·grow·life·dense·rise = 크기(m)·퍼지며 커지는 정도·지속(초)·짙기·오르는 속도, back = 차체 길이의 이 비율만큼 뒤에서 인다(전차를 가리지 않게), wind = 바람에 밀리는 속도 [x, z], road = 길 위에서 나는 비율, busy = 연기 입자를 이만큼 쓰고 있으면 쉰다(폭발이 먼저)
+      // color = 먼지 색 (땅보다 밝아야 보인다)
+      trail: { every: 1, minSpeed: 2.5, size: 1.5, grow: 1.5, back: 0.6, life: 1.6, dense: 0.8, rise: 1.0, wind: [1.2, 0.4], road: 0.35, busy: 0.5, color: 0xe9d4aa },
       shell: { len: 5, width: 2.6, mine: 0xfff0b0, enemy: 0xff8a5a },    // 포탄 궤적 (길이 배수 · 굵기 배수 · 내 편 색 · 적 색)
     },
     // 전술 시점의 화면 표시: 선택 고리 · 이동 표시 · 공격 표시 · 숨은 내 부대(숲 안) 고리 색
@@ -206,7 +216,7 @@ export const CONFIG = {
     minPitch: -25, maxPitch: 35,
   },
 
-  perf: { maxParticles: 300, trackMarks: 600, maxTracers: 60, maxCalls: 250, maxTriangles: 400000, tankTriangles: 9000, modelOverhang: 0.4,
+  perf: { maxParticles: 300, trackMarks: 1200, maxTracers: 60, maxCalls: 250, maxTriangles: 400000, tankTriangles: 9000, modelOverhang: 0.4,
     textureBytes: 950 * 1024,   // 땅(모래·눈)·길·벽 질감 그림 4장 + 요철 그림 4장 전체의 용량 상한
     propTriangles: 4000, sceneryTriangles: 110000,   // 통짜 모델(바위·폐허·드론) 1개 · 배경 전체(땅·언덕·바위·폐허·벽·잔돌)의 삼각형 상한
     fpsInterval: 0.5, fpsWarn: 30 },   // ?fps 표시: 0.5초마다 갱신, 30 아래면 주황색

@@ -2440,5 +2440,32 @@ console.log('\n[폭발·연기 무늬 — 뭉게뭉게한 연기 · 너울거리
     rsrc.includes("puffTexture('fire')") && rsrc.includes("puffTexture('smoke')") && rsrc.includes('instCell') && !rsrc.includes('softTexture') && PK.tilt < 1 && PK.spin.smoke < PK.spin.fire);
 }
 
+console.log('\n[궤도 자국 · 이동 흙먼지]');
+{
+  const { treadTile } = await import('../js/fxtex.js');
+  const F = CONFIG.look.fx, TK = F.tread, TR = F.trail, a = treadTile();
+  const at = (i, j, ch) => a.data[(j * a.w + i) * 4 + ch] / 255, mid = Math.floor(a.w / 2);
+  let sideMax = 0, flips = 0, prev = null, seam = 0, bodyShade = 0, ridgeShade = 0, ridgeAlpha = 0;
+  const ri = Math.round(((TK.body + 1) / 2 + 0.03) * a.w);          // 밀려난 둔덕이 있는 열
+  for (let j = 0; j < a.h; j++) {
+    sideMax = Math.max(sideMax, at(0, j, 1), at(a.w - 1, j, 1));
+    const dark = at(mid, j, 0) < TK.flat - TK.groove / 2;            // 마디 홈 안인가
+    if (prev !== null && dark !== prev) flips++;
+    prev = dark;
+    bodyShade += at(mid, j, 0) / a.h; ridgeShade += at(ri, j, 0) / a.h; ridgeAlpha += at(ri, j, 1) / a.h;
+  }
+  for (let i = 0; i < a.w; i++) seam += Math.abs(at(i, 0, 1) - at(i, a.h - 1, 1)) / a.w;
+  check(`궤도 자국 무늬: ${a.w}×${a.h} 화소, 양옆 끝은 투명하다`, a.w === TK.texW && a.h === TK.texH && a.data.length === a.w * a.h * 4 && sideMax === 0, `${sideMax}`);
+  check(`한 토막에 마디 홈이 ${TK.cleats}줄 눌려 있다 (매끈한 띠가 아니다)`, flips >= TK.cleats * 2 - 1 && flips <= TK.cleats * 2 + 1, `어두움↔밝음 ${flips}번`);
+  check('궤도가 지나간 자리는 어둡고, 양옆으로 밀려난 둔덕은 밝다', ridgeShade > bodyShade + 0.25 && ridgeAlpha > 0.15, `${bodyShade.toFixed(2)} vs ${ridgeShade.toFixed(2)}`);
+  check('토막을 길이 방향으로 이어 붙여도 끊긴 자리가 보이지 않고, 늘 같은 그림이 나온다', seam < 0.12 && Buffer.compare(Buffer.from(treadTile().data), Buffer.from(a.data)) === 0, `${seam.toFixed(3)}`);
+  const widest = Math.min(...['light', 'medium', 'heavy'].map((k) => CONFIG.tanks[k].hull.w));
+  check('자국 두 줄이 차체 폭 안에 들어가고 서로 겹치지 않는다', TK.width * 2 < widest && TK.step > 0 && CONFIG.perf.trackMarks * TK.step / 2 >= 400, `폭 ${TK.width}m × 2 < ${widest}m · 남는 길이 ${CONFIG.perf.trackMarks * TK.step / 2}m`);
+  check('테마마다 자국 색(눌린 자리·둔덕)과 먼지 색이 있다', Object.values(CONFIG.look.themes).every((t) => t.track && t.track[1] > 0 && t.track[1] <= 1 && t.trackLight > t.track[0]) && TR.color > 0);
+  check('이동 흙먼지는 연기 입자의 절반까지만 쓴다 (폭발 연기가 먼저다) · 길 위에서는 덜 난다', TR.busy <= 0.5 && TR.road < 1 && TR.every >= 1 && TR.minSpeed > 0 && TR.back >= 0.5);
+  const rsrc = readFileSync(new URL('../js/render.js', import.meta.url), 'utf8');
+  check('화면: 자국은 계산한 무늬를 쓰고, 오래된 자국부터 옅어지며, 길 위에는 남지 않는다', rsrc.includes('treadTile()') && rsrc.includes('fadeMarks()') && rsrc.includes('if (onRoad(cx, cz)) return false') && rsrc.includes('TR.busy'));
+}
+
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);
 process.exit(fail ? 1 : 0);
