@@ -65,39 +65,8 @@ export function lookFor(theme) {
   return { ...T, name: L.themes[theme] ? theme : 'desert', ground: { ...L.ground, ...T.ground }, road: { ...L.road, ...T.road }, sky: { ...L.sky, ...T.sky },
     dunes: { ...L.scenery.dunes, ...T.dunes } };
 }
-// 눈밭 무늬 (받아 오는 그림 없이 그린다): 흰 눈 + 얼룩 + 밭고랑 줄. 이어 붙여도 이음매가 안 보이게 가장자리를 넘는 점은 반대쪽에도 찍는다
-let snowTex = null;
-function snowTile(look) {
-  if (snowTex) return snowTex;
-  const N = 256, c = document.createElement('canvas'); c.width = c.height = N;
-  const x = c.getContext('2d'), r = seeded(321), F = look.furrow;
-  x.fillStyle = '#ffffff'; x.fillRect(0, 0, N, N);
-  const dot = (px, py, rad, col) => {
-    x.fillStyle = col;
-    for (const ox of [-N, 0, N]) for (const oy of [-N, 0, N]) { x.beginPath(); x.arc(px + ox, py + oy, rad, 0, 6.3); x.fill(); }
-  };
-  for (let i = 0; i < 90; i++) dot(r() * N, r() * N, 8 + r() * 22, `rgba(${190 + r() * 30 | 0},${200 + r() * 30 | 0},${222 + r() * 20 | 0},.10)`);
-  if (F) {
-    x.strokeStyle = F.color; x.lineWidth = F.width;
-    for (let i = 0; i < F.lines; i++) {
-      const y0 = (i + 0.5) * N / F.lines;
-      x.beginPath();
-      for (let px = 0; px <= N; px += 8) x.lineTo(px, y0 + Math.sin(px / N * Math.PI * 4 + i) * 1.6);
-      x.stroke();
-    }
-  }
-  for (let i = 0; i < 500; i++) dot(r() * N, r() * N, 0.6 + r() * 1.3, r() < 0.5 ? 'rgba(140,150,168,.20)' : 'rgba(255,255,255,.7)');
-  snowTex = new THREE.CanvasTexture(c);
-  snowTex.colorSpace = THREE.SRGBColorSpace;
-  return snowTex;
-}
-// 땅 무늬를 재질에 붙인다: 그림 파일(url) 또는 기기에서 그린 눈밭
-function groundTile(mat, look, repeat, aniso) {
-  if (look.ground.url) return applyTile(mat, look.ground.url, repeat, aniso);
-  const tex = snowTile(look).clone();
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(repeat, repeat); tex.anisotropy = aniso; tex.needsUpdate = true;
-  mat.map = tex;
-}
+// 땅 무늬(테마의 타일 그림)를 재질에 붙인다
+function groundTile(mat, look, repeat, aniso) { applyTile(mat, look.ground.url, repeat, aniso); }
 
 export function buildSky(scene, sunOff, K = CONFIG.look.sky) {
   const W = K.w, H = K.h;
@@ -206,7 +175,7 @@ export function buildDunes(scene, H, aniso, look = lookFor('desert')) {
   for (let k = 0; k < W * W; k++) { const f = 1 - K.slope * (1 - nor.getY(k)); col[k * 3] *= f; col[k * 3 + 1] *= f; col[k * 3 + 2] *= f; }
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   const mat = new THREE.MeshStandardMaterial({ color: look.dunes.color, roughness: 1, vertexColors: true });
-  if (!look.dunes.plain) groundTile(mat, look, 1, aniso);
+  groundTile(mat, look, 1, aniso);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true; mesh.castShadow = true;
   scene.add(mesh);

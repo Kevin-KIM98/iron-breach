@@ -100,9 +100,10 @@ export const CONFIG = {
 
   // ── M4: 표면 텍스처 (Higgsfield 로 만든 이음새 없는 타일). tile = 타일 한 장이 덮는 길이(m)
   look: {
-    ground: { url: 'textures/sand.jpg', tile: 12, color: 0xd8ac76 },
-    road: { url: 'textures/road.jpg', tile: 10, color: 0x796d61 },
-    wall: { url: 'textures/wall.jpg', tile: 5, color: 0xba9d7b },
+    // 실사풍 타일 질감 (textures/ — 이어 붙여도 경계가 안 보이는 1024px 그림). tile = 그림 한 장이 덮는 길이(m), color = 그림을 받기 전·못 받았을 때의 색(그림의 평균색)
+    ground: { url: 'textures/sand.jpg', tile: 14, color: 0xd0a671 },
+    road: { url: 'textures/road.jpg', tile: 10, color: 0x7a7166 },
+    wall: { url: 'textures/wall.jpg', tile: 5, color: 0xb59f82 },
     skyline: { count: 46, near: 150, far: 215,      // 맵 밖 멀리 보이는 폐허 실루엣 (웨이브 맵)
       ruins: 10, ruinMinH: 13, ruinMaxH: 24, ruinSink: 0.45, ruinColor: 0xf2e4d0,   // 그중 가까운 10채는 폐허 건물 모델 (높이 m · 땅에 묻히는 비율 · 색 곱)
       // 나머지는 창문 무늬를 입힌 상자 건물: 벽 색 · 무늬 한 장의 크기(m) · 한 장의 창문 줄 수 · 칸마다 낮아지는 비율 · 아래쪽 어둡기 · 탑 높이
@@ -113,7 +114,7 @@ export const CONFIG = {
     // 땅·언덕·잔돌·그을음·벽 모양 (전부 장식 — 충돌·판정과 무관)
     scenery: {
       groundSeg: 64, groundVar: 0.17,                 // 땅 밝기 얼룩 (타일 무늬가 반복돼 보이지 않게)
-      dunes: { color: 0xdcb07c },                     // 맵 둘레 언덕의 색 (테마마다 다르다. plain = 땅 무늬 없이 색만, shade = 골짜기 어둡기)
+      dunes: { color: 0xdcb07c },                     // 맵 둘레 언덕의 색 (테마마다 다르다. shade = 골짜기 어둡기)
       // 맵 둘레의 언덕 띠 (이어진 지형 한 장): 가장자리에서 start(m) 떨어진 곳부터 솟아 reach(m) 에서 다시 땅으로 내려간다
       // cell = 격자 한 칸(m) · minH~maxH = 능선 높이 · scale = 굴곡 한 덩이의 크기(m) · rough = 잔굴곡(m) · tile = 무늬 한 장의 크기(m) · shade = 골짜기 어둡기
       hills: { start: 3, reach: 56, cell: 4.5, minH: 2.5, maxH: 17, scale: 46, rough: 1.6, tile: 16, shade: 0.3, slope: 0.9 },     // slope = 비탈일수록 어둡게 하는 정도
@@ -151,10 +152,10 @@ export const CONFIG = {
         fog: [170, 520], pebble: 0x9a876c, scorchOpacity: 0.34 },
       snow: { sun: [78, 50, -40], sunColor: 0xfff0dc, sunPower: 2.6, hemi: [0xe6eeff, 0x8d96a6, 1.05], dust: 0xf3f6fa, dirt: 0x5e4c3c, track: [0x7b8590, 0.5],
         fog: [170, 520], pebble: 0x8b9199, scorchOpacity: 0.62, fire: 'solid',     // fire: 'solid' = 불꽃을 색 그대로 그린다 (밝은 눈밭에서는 더하는 빛이 안 보인다)
-        ground: { url: null, tile: 30, color: 0xe6ebf1 },                 // url: null = 눈밭 무늬를 기기에서 그린다 (밭고랑 줄무늬)
+        ground: { url: 'textures/snow.jpg', tile: 16, color: 0xdde5ef },
         road: { url: 'textures/road.jpg', tile: 10, color: 0x8f8579 },
         sky: { horizon: 0xdbe3ea, mid: 0xcfd9e4, zenith: 0x8ea4bd, sun: 0xfff6e6, cloud: 0xf6f8fb, cloudShade: 0xb9c2cd, cloudCover: 0.62, cloudAmount: 0.9, sunGlow: 0.35 },
-        dunes: { color: 0xeef2f7, plain: true, shade: 0.42 }, scrub: [0xf6f9fc, 0xe2e9f1, 0xf0f4f8, 0x6e6558], furrow: { lines: 6, color: 'rgba(118,104,92,.30)', width: 5 } },                 // 밭고랑: 무늬 한 장의 줄 수 · 색 · 굵기(px)
+        dunes: { color: 0xeef2f7, shade: 0.42 }, scrub: [0xf6f9fc, 0xe2e9f1, 0xf0f4f8, 0x6e6558] },
     },
     // 화질: 화소 배율(높을수록 선명) — 폰도 계단 현상 없이(안티에일리어싱) ratio 로 시작하고, 프레임이 lowFps 아래로 lowTime 초 이어지면 step 씩 min 까지 낮춘다
     // highFps 이상이 highTime 초 이어지면 한 번 올려 본다. warmup·settle = 시작 직후·바꾼 직후 지켜보는 시간(초), skipDt = 이보다 긴 프레임은 세지 않는다
@@ -194,6 +195,7 @@ export const CONFIG = {
   },
 
   perf: { maxParticles: 300, trackMarks: 600, maxTracers: 60, maxCalls: 250, maxTriangles: 400000, tankTriangles: 9000, modelOverhang: 0.4,
+    textureBytes: 650 * 1024,   // 땅(모래·눈)·길·벽 질감 그림 4장 전체의 용량 상한
     propTriangles: 4000, sceneryTriangles: 110000,   // 통짜 모델(바위·폐허·드론) 1개 · 배경 전체(땅·언덕·바위·폐허·벽·잔돌)의 삼각형 상한
     fpsInterval: 0.5, fpsWarn: 30 },   // ?fps 표시: 0.5초마다 갱신, 30 아래면 주황색
 

@@ -1506,8 +1506,10 @@ console.log('\n[M4 텍스처 파일]');
   const root = new URL('../', import.meta.url);
   const pow2 = (n) => n > 0 && (n & (n - 1)) === 0;
   let total = 0;
-  for (const key of ['ground', 'road', 'wall']) {
-    const L = CONFIG.look[key], file = new URL(L.url, root);
+  // 땅(사막) · 길 · 벽 + 설원의 땅
+  const tiles = { ground: CONFIG.look.ground, road: CONFIG.look.road, wall: CONFIG.look.wall, 'snow ground': CONFIG.look.themes.snow.ground };
+  for (const key of Object.keys(tiles)) {
+    const L = tiles[key], file = new URL(L.url, root);
     const ok = existsSync(file);
     const buf = ok ? readFileSync(file) : null;
     const sz = buf ? jpegSize(buf) : null;
@@ -1515,7 +1517,9 @@ console.log('\n[M4 텍스처 파일]');
     check(`${key}: ${L.url} 이 있고, 정사각형 2의 거듭제곱 크기(최대 1024), 타일 길이가 정해져 있다`,
       ok && sz && sz[0] === sz[1] && pow2(sz[0]) && sz[0] <= 1024 && L.tile > 0 && typeof L.color === 'number', `${sz}`);
   }
-  check('텍스처 전체 용량 600KB 이하 (폰에서 빨리 받게)', total > 0 && total <= 600 * 1024, `${Math.round(total / 1024)}KB`);
+  check(`텍스처 4장 전체 용량 ${Math.round(CONFIG.perf.textureBytes / 1024)}KB 이하 (폰에서 빨리 받게)`, total > 0 && total <= CONFIG.perf.textureBytes, `${Math.round(total / 1024)}KB`);
+  check('테마마다 땅 그림이 다르다 (사막 = 모래, 설원 = 눈) — 길·벽 그림은 같이 쓴다', CONFIG.look.ground.url !== CONFIG.look.themes.snow.ground.url && CONFIG.look.themes.snow.ground.url === 'textures/snow.jpg' && CONFIG.look.ground.url === 'textures/sand.jpg'
+    && CONFIG.look.themes.snow.road.url === CONFIG.look.road.url && !CONFIG.look.themes.desert.ground);
 }
 
 console.log('\n[M4 탱크 모델 — 생김새와 판정이 어긋나지 않는다]');
