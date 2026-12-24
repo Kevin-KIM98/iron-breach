@@ -6,6 +6,7 @@ import { DEG, dirFromYawPitch, clamp } from './sim/math.js';
 import { makeVehicleMesh, addBossParts, makeDroneMesh, makePickupMesh, makeSquadMesh } from './models.js';
 import { requestAllModels, onModelReady, makeModelVehicle, makeModelSubTurret, makeModelDrone, spinDroneRotors } from './modelassets.js';
 import { turretPose } from './pose.js';
+import { puffAtlas } from './fxtex.js';
 import { buildSky, buildGround, buildDunes, buildRocks, buildSkyline, buildWalls, buildDebris, buildWoods, buildScrub, lookFor, applyTile, setRelief, reliefState } from './scenery.js';
 
 const SKY_COLOR = new THREE.Color(CONFIG.look.sky.horizon);      // 지평선·안개 색 (전장 모습에 따라 바뀐다)
@@ -461,6 +462,19 @@ export function createRenderer(canvas, world) {
             fx.fire.spawn([x + rs(1.2), 1 + Math.random() * 1.5, z + rs(1.2)], up ? [rs(2), F.rise * (0.7 + Math.random() * 0.8), rs(2)] : [rs(7), 1 + Math.random() * 2, rs(7)],
               F.size * (0.7 + Math.random() * 0.7), F.life * (0.6 + Math.random() * 0.6), i % 3 ? 0xff8a2c : 0xffc46a, { drag: 1.6, grav: -1.5, grow: 1.5 });
           }
+          // 흰 섬광 덩이: 터지는 순간 가운데가 하얗게 탄다
+          for (let i = 0; i < FX.core.count; i++) fx.fire.spawn([x + rs(0.6), 1.6 + Math.random(), z + rs(0.6)], [rs(1), 1.5, rs(1)], FX.core.size * (0.8 + Math.random() * 0.4), FX.core.life * (0.8 + Math.random() * 0.4), 0xfff0c8, { drag: 2, grav: 0, grow: 1.1 });
+          // 흙먼지 고리: 폭풍이 땅을 따라 둥글게 퍼진다
+          for (let i = 0; i < FX.dustRing.count; i++) {
+            const a = (i / FX.dustRing.count) * Math.PI * 2 + rs(0.25), cs = Math.cos(a), sn = Math.sin(a);
+            fx.smoke.spawn([x + cs * 1.8, 0.7, z + sn * 1.8], [cs * FX.dustRing.speed, 0.6 + Math.random(), sn * FX.dustRing.speed], FX.dustRing.size * (0.8 + Math.random() * 0.5), FX.dustRing.life * (0.8 + Math.random() * 0.4), i % 3 ? look.dust : look.dirt,
+              { drag: 2.8, grav: 0, grow: 2.2, fade: 0.3, dense: 0.5 });
+          }
+          // 불티: 높이 튀어 올랐다가 떨어진다
+          for (let i = 0; i < FX.embers; i++) {
+            const v = rv(13); v[1] = 7 + Math.random() * 9;
+            fx.fire.spawn([x + rs(1), 2, z + rs(1)], v, 0.45 + Math.random() * 0.3, 0.9 + Math.random() * 0.9, i % 2 ? 0xffb85a : 0xff8a3a, { drag: 0.5, grav: 13, grow: 0 });
+          }
           for (let i = 0; i < 14; i++) fx.spawnDebris(ev.pos, 16, i % 2 ? 0x2a2622 : look.dirt);
           for (let i = 0; i < 6; i++) fx.smoke.spawn([x + rs(1.5), 2 + i * 1.2, z + rs(1.5)], [rs(1.5), 5 + Math.random() * 3, rs(1.5)], 4.5 + Math.random() * 2, 3 + Math.random() * 1.5, 0x161413, { drag: 0.6, grav: 0, grow: 1.6, fade: 0.2, dense: 0.9 });
           jets.push({ x, z, t: FX.jet.time, acc: 0 });
@@ -879,33 +893,39 @@ function buildRangeMarks(scene) {
   }
 }
 
-// ── 파티클 풀: 불꽃(가산·부드러운 원) / 연기(부드러운 원) / 파편(작은 돌) ──
-function softTexture() {
-  const c = document.createElement('canvas'); c.width = c.height = 64;
-  const ctx = c.getContext('2d');
-  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.45, 'rgba(255,255,255,.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 64);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+// ── 파티클 풀: 불꽃(너울거리는 불꽃 덩이) / 연기(뭉게뭉게한 덩이) / 파편(작은 돌) ──
+// 덩이 무늬 4개가 2×2 로 담긴 그림 (js/fxtex.js 가 계산한다 — 받을 파일 없음). R = 밝기, G = 짙기
+function puffTexture(kind) {
+  const a = puffAtlas(kind);
+  const t = new THREE.DataTexture(a.data, a.size, a.size, THREE.RGBAFormat);
+  t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
+  t.needsUpdate = true;
+  return t;
 }
-// 입자마다 투명도를 따로 준다 (instAlpha): 연기가 하늘색으로 바래지 않고 그대로 옅어지고, 밝은 눈밭 위에서도 불꽃이 보인다
-function alphaMaterial(opts) {
-  const mat = new THREE.MeshBasicMaterial(opts);
+// 입자마다 투명도(instAlpha)와 무늬 칸(instCell)을 따로 준다: 연기가 하늘색으로 바래지 않고 그대로 옅어지고, 밝은 눈밭 위에서도 불꽃이 보인다
+// fire = 불꽃(가운데가 밝게 탄다) / 아니면 연기(윗면이 햇빛을 받아 밝고 아랫면은 어둡다)
+function alphaMaterial(opts, tex, fire) {
+  const mat = new THREE.MeshBasicMaterial(opts), hot = CONFIG.look.fx.puff.hot.toFixed(2);
   mat.onBeforeCompile = (sh) => {
-    sh.vertexShader = 'attribute float instAlpha;\nvarying float vInstAlpha;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vInstAlpha = instAlpha;');
-    sh.fragmentShader = 'varying float vInstAlpha;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.a *= vInstAlpha;');
+    sh.uniforms.fxMap = { value: tex };
+    sh.vertexShader = 'attribute float instAlpha;\nattribute vec2 instCell;\nvarying float vInstAlpha;\nvarying vec2 vFxUv;\n'
+      + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vInstAlpha = instAlpha;\n  vFxUv = uv * 0.5 + instCell;');
+    sh.fragmentShader = 'uniform sampler2D fxMap;\nvarying float vInstAlpha;\nvarying vec2 vFxUv;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n  vec4 fxT = texture2D(fxMap, vFxUv);\n'
+      + (fire ? `  diffuseColor.rgb = diffuseColor.rgb * (1.0 + ${hot} * fxT.r) + vec3(fxT.r * fxT.r * fxT.r) * 0.2;\n`
+        : '  diffuseColor.rgb = diffuseColor.rgb * (0.55 + fxT.r) + vec3(max(0.0, fxT.r - 0.6) * 0.22);\n')
+      + '  diffuseColor.a *= fxT.g * vInstAlpha;');
   };
   return mat;
 }
 class Particles {
   // solidFire: 불꽃을 빛을 더하는 방식이 아니라 색 그대로 그린다 (눈밭처럼 밝은 땅에서는 더하는 빛이 보이지 않는다)
   constructor(scene, max, solidFire = false) {
-    const tex = softTexture();
+    const fireTex = puffTexture('fire'), smokeTex = puffTexture('smoke');
     const quad = () => new THREE.PlaneGeometry(1, 1);
     const nFire = Math.floor(max * 0.38), nSmoke = Math.floor(max * 0.42), nDeb = max - nFire - nSmoke;
-    this.fire = new Pool(scene, quad(), alphaMaterial({ map: tex, transparent: true, blending: solidFire ? THREE.NormalBlending : THREE.AdditiveBlending, depthWrite: false, toneMapped: !solidFire }), nFire, solidFire ? 'fire' : 'add');
+    this.fire = new Pool(scene, quad(), alphaMaterial({ transparent: true, blending: solidFire ? THREE.NormalBlending : THREE.AdditiveBlending, depthWrite: false, toneMapped: !solidFire }, fireTex, true), nFire, solidFire ? 'fire' : 'add');
     this.fire.inst.renderOrder = 3;      // 불꽃은 연기에 가리지 않는다 (연기 뒤에서도 비쳐 보인다)
-    this.smoke = new Pool(scene, quad(), alphaMaterial({ map: tex, transparent: true, opacity: 0.9, depthWrite: false }), nSmoke, 'smoke');
+    this.smoke = new Pool(scene, quad(), alphaMaterial({ transparent: true, opacity: 0.9, depthWrite: false }, smokeTex, false), nSmoke, 'smoke');
     this.smoke.inst.renderOrder = 2;
     this.debris = new Pool(scene, new THREE.IcosahedronGeometry(0.5, 0), new THREE.MeshLambertMaterial({ flatShading: true }), nDeb, 'solid');
   }
@@ -945,10 +965,13 @@ class Pool {
     this.inst.count = 0;
     this.inst.setColorAt(0, new THREE.Color(1, 1, 1));
     if (mode === 'solid') this.inst.castShadow = true;
-    else { this.alpha = new THREE.InstancedBufferAttribute(new Float32Array(max).fill(1), 1); this.alpha.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('instAlpha', this.alpha); }
+    else {
+      this.alpha = new THREE.InstancedBufferAttribute(new Float32Array(max).fill(1), 1); this.alpha.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('instAlpha', this.alpha);
+      this.cell = new THREE.InstancedBufferAttribute(new Float32Array(max * 2), 2); this.cell.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('instCell', this.cell);      // 무늬 4칸 중 어느 것
+    }
     scene.add(this.inst);
     this.ps = [];
-    for (let i = 0; i < max; i++) this.ps.push({ on: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, size: 1, color: new THREE.Color(), o: null, roll: 0 });
+    for (let i = 0; i < max; i++) this.ps.push({ on: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, size: 1, color: new THREE.Color(), o: null, roll: 0, spin: 0, cell: 0 });
     this.next = 0; this.alive = 0;
     this.tmp = new THREE.Object3D(); this.c = new THREE.Color(); this.q = new THREE.Quaternion(); this.qz = new THREE.Quaternion();
     this.zAxis = new THREE.Vector3(0, 0, 1);
@@ -957,7 +980,12 @@ class Pool {
     const p = this.ps[this.next]; this.next = (this.next + 1) % this.max;
     p.on = true; p.x = pos[0]; p.y = pos[1]; p.z = pos[2];
     p.vx = v[0]; p.vy = v[1]; p.vz = v[2];
-    p.life = p.max = life; p.size = size; p.color.setHex(hex); p.o = o; p.roll = Math.random() * 6.28;
+    p.life = p.max = life; p.size = size; p.color.setHex(hex); p.o = o;
+    // 연기 덩이는 윗면이 밝은 그림이라 조금만 기울이고 천천히 돈다. 불꽃은 아무 방향으로나 빠르게
+    const PF = CONFIG.look.fx.puff;
+    if (this.mode === 'smoke') { p.roll = rs(PF.tilt); p.spin = rs(PF.spin.smoke); }
+    else { p.roll = Math.random() * 6.28; p.spin = rs(PF.spin.fire); }
+    p.cell = Math.floor(Math.random() * 4);
   }
   update(dt, camera) {
     let n = 0;
@@ -976,13 +1004,15 @@ class Pool {
       this.tmp.position.set(p.x, p.y, p.z);
       this.tmp.scale.setScalar(sc);
       if (bill) {
+        p.roll += p.spin * dt;
         this.qz.setFromAxisAngle(this.zAxis, p.roll);
         this.tmp.quaternion.copy(camera.quaternion).multiply(this.qz);
+        this.cell.array[n * 2] = (p.cell % 2) * 0.5; this.cell.array[n * 2 + 1] = p.cell > 1 ? 0.5 : 0;
       } else this.tmp.rotation.set(p.x, p.z, 0);
       this.tmp.updateMatrix();
       this.inst.setMatrixAt(n, this.tmp.matrix);
       this.c.copy(p.color);
-      if (this.mode === 'add') this.c.multiplyScalar(k * k);                          // 빛을 더하는 불꽃: 어두워지며 사라진다
+      if (this.mode === 'add') { this.c.multiplyScalar(k * k); this.alpha.array[n] = 1; }      // 빛을 더하는 불꽃: 어두워지며 사라진다
       else if (this.mode === 'fire') {                                                  // 색 그대로인 불꽃: 처음에는 밝은 노랑, 붉게 식으며 옅어진다
         if (k > 0.6) this.c.lerp(HOT, (k - 0.6) * 1.6); else this.c.lerp(EMBER, (0.6 - k) * 1.1);
         this.alpha.array[n] = Math.min(1, k * 2.4);
@@ -999,7 +1029,7 @@ class Pool {
     this.inst.count = n;
     this.inst.instanceMatrix.needsUpdate = true;
     if (this.inst.instanceColor) this.inst.instanceColor.needsUpdate = true;
-    if (this.alpha) this.alpha.needsUpdate = true;
+    if (this.alpha) { this.alpha.needsUpdate = true; this.cell.needsUpdate = true; }
   }
 }
 const EMBER = new THREE.Color(0x8a1f08), HOT = new THREE.Color(0xfff0b0);

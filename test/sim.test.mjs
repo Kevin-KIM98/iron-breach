@@ -2409,5 +2409,36 @@ console.log('\n[화질 — 선명하게 시작하고, 버거우면 화소 배율
   check('화면 가장자리 어둡기(비네트)는 누르기를 가로막지 않는다', hsrc.includes('id="vignette"') && /#vignette \{[^}]*pointer-events: none/.test(csrc));
 }
 
+console.log('\n[폭발·연기 무늬 — 뭉게뭉게한 연기 · 너울거리는 불꽃]');
+{
+  const { puffAtlas } = await import('../js/fxtex.js');
+  const F = CONFIG.look.fx, PK = F.puff;
+  for (const kind of ['smoke', 'fire']) {
+    const a = puffAtlas(kind), cell = a.cell, at = (c, i, j, ch) => a.data[(((c > 1 ? cell : 0) + j) * a.size + (c % 2) * cell + i) * 4 + ch] / 255;
+    let edgeMax = 0, coreSum = 0, coreN = 0, ringMin = 1, ringMax = 0, diff = 0, diffN = 0, up = 0, upW = 0, dn = 0, dnW = 0, hotIn = 0, hotInN = 0, hotOut = 0, hotOutN = 0;
+    for (let c = 0; c < 4; c++) for (let j = 0; j < cell; j++) for (let i = 0; i < cell; i++) {
+      const u = ((i + 0.5) / cell) * 2 - 1, v = ((j + 0.5) / cell) * 2 - 1, r = Math.hypot(u, v), d = at(c, i, j, 1), sh = at(c, i, j, 0);
+      if (i < 2 || j < 2 || i >= cell - 2 || j >= cell - 2) edgeMax = Math.max(edgeMax, d);
+      if (r < 0.25) { coreSum += d; coreN++; }
+      if (Math.abs(r - 0.66) < 0.02) { ringMin = Math.min(ringMin, d); ringMax = Math.max(ringMax, d); }
+      if (c > 0) { diff += Math.abs(d - at(0, i, j, 1)); diffN++; }
+      if (d > 0.3) { if (v < -0.15) { up += sh * d; upW += d; } else if (v > 0.15) { dn += sh * d; dnW += d; } }
+      if (d > 0.05) { if (r < 0.3) { hotIn += sh; hotInN++; } else if (r > 0.6) { hotOut += sh; hotOutN++; } }
+    }
+    check(`${kind}: 덩이 4개가 한 장(${a.size}px)에 담기고, 칸의 가장자리는 완전히 투명하다 (네모난 테두리가 보이지 않는다)`, a.size === cell * 2 && a.data.length === a.size * a.size * 4 && cell === PK.cell && edgeMax === 0, `${edgeMax}`);
+    check(`${kind}: 가운데는 짙고, 윤곽은 들쭉날쭉하다 (매끈한 동그라미가 아니다)`, coreSum / coreN > 0.5 && ringMax - ringMin > 0.5, `가운데 ${(coreSum / coreN).toFixed(2)} · 윤곽 ${ringMin.toFixed(2)}~${ringMax.toFixed(2)}`);
+    check(`${kind}: 덩이 4개의 모양이 서로 다르고, 늘 같은 그림이 나온다`, diff / diffN > 0.05 && Buffer.compare(Buffer.from(puffAtlas(kind).data), Buffer.from(a.data)) === 0, `${(diff / diffN).toFixed(3)}`);
+    if (kind === 'smoke') check('연기: 덩이의 윗면이 햇빛을 받아 아랫면보다 밝다', up / upW > dn / dnW + 0.08, `${(up / upW).toFixed(2)} vs ${(dn / dnW).toFixed(2)}`);
+    else check('불꽃: 가운데가 가장자리보다 뜨겁다(밝다)', hotIn / hotInN > hotOut / hotOutN + 0.2, `${(hotIn / hotInN).toFixed(2)} vs ${(hotOut / hotOutN).toFixed(2)}`);
+  }
+  const nFire = Math.floor(CONFIG.perf.maxParticles * 0.38), nSmoke = Math.floor(CONFIG.perf.maxParticles * 0.42);
+  check('격파 폭발 한 번에 한꺼번에 나오는 입자는 풀의 절반 이하 (여러 대가 같이 터져도 모자라지 않게)',
+    F.fireball.count + F.core.count + F.embers <= nFire / 2 && 6 + F.dustRing.count <= nSmoke / 2 && F.core.count >= 1 && F.dustRing.count >= 6 && F.embers >= 6,
+    `불꽃 ${F.fireball.count + F.core.count + F.embers}/${nFire} · 연기 ${6 + F.dustRing.count}/${nSmoke}`);
+  const rsrc = readFileSync(new URL('../js/render.js', import.meta.url), 'utf8');
+  check('입자는 계산해 만든 덩이 무늬를 쓰고(받을 파일 없음), 입자마다 무늬 칸을 고른다. 연기는 조금만 기울인다',
+    rsrc.includes("puffTexture('fire')") && rsrc.includes("puffTexture('smoke')") && rsrc.includes('instCell') && !rsrc.includes('softTexture') && PK.tilt < 1 && PK.spin.smoke < PK.spin.fire);
+}
+
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);
 process.exit(fail ? 1 : 0);

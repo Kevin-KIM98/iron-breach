@@ -172,6 +172,17 @@ export const CONFIG = {
       burst: { debris: 10, plume: 5, size: 1.5, height: 11 },            // 빗나간 포탄: 눈·흙이 솟는다
       decals: 48, crater: 3.2, wreckScorch: 8,                           // 땅에 남는 그을음 자국: 수 · 포탄 자국 지름 · 격파 자국 지름 (m)
       flashes: 6,                                                        // 동시에 보이는 포구 화염 수
+      // 입자의 무늬 (js/fxtex.js 가 계산해 만든다): cell = 덩이 한 칸의 화소 수
+      // radius·ragged·soft = 덩이의 크기·윤곽이 들쭉날쭉한 정도·가장자리가 풀리는 폭, fill = 안쪽이 고르게 짙은 정도, scale·octaves = 결의 크기·겹 수, warp·warpScale = 굽이치는 정도·크기
+      // smoke 의 ambient·light·top = 그늘 밝기 · 윗면이 햇빛을 받는 정도 · 덩이 위쪽이 더 밝은 정도
+      puff: { cell: 128,
+        smoke: { radius: 0.74, ragged: 0.5, soft: 0.34, fill: 0.62, scale: 1.9, octaves: 4, warp: 0.16, warpScale: 1.3, ambient: 0.58, light: 1.6, top: 0.34 },
+        fire: { radius: 0.7, ragged: 0.8, soft: 0.3, fill: 0.3, scale: 3.4, octaves: 4, warp: 0.36, warpScale: 2.0 },
+        spin: { smoke: 0.22, fire: 1.3 }, tilt: 0.55, hot: 0.8 },     // spin = 도는 속도(rad/s), tilt = 연기 덩이가 기울 수 있는 각(rad — 윗면이 밝은 그림이라 크게 돌리지 않는다), hot = 불꽃 가운데가 밝게 타는 정도
+      // 격파 폭발의 순서: 흰 섬광 덩이(core) → 불덩이(fireball) → 땅을 따라 퍼지는 흙먼지 고리(dustRing) → 튀는 불티(embers) → 검은 연기(column)
+      core: { count: 3, size: 6.5, life: 0.32 },
+      dustRing: { count: 10, speed: 15, size: 2.8, life: 1.5 },
+      embers: 14,
       shell: { len: 5, width: 2.6, mine: 0xfff0b0, enemy: 0xff8a5a },    // 포탄 궤적 (길이 배수 · 굵기 배수 · 내 편 색 · 적 색)
     },
     // 전술 시점의 화면 표시: 선택 고리 · 이동 표시 · 공격 표시 · 숨은 내 부대(숲 안) 고리 색
