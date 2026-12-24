@@ -1684,8 +1684,32 @@ console.log('\n[실사풍 3D 모델 (models/) — 파일이 온전하고 판정�
   check(`잔돌 ${S.pebbles}개가 맵 안에 깔리고 길 위에는 없다 (크기 ${S.pebbleMin}~${S.pebbleMax}m: 밟고 지나가는 장식)`,
     peb.length === S.pebbles && peb.every((p) => Math.abs(p.x) <= wv.half && Math.abs(p.z) <= wv.half && !onRoad(p) && p.size >= S.pebbleMin && p.size <= S.pebbleMax) && S.pebbleMax < 0.5);
   // 언덕·먼 건물은 전부 맵 밖 (갈 수 없는 곳)
-  const far0 = wv.half - CONFIG.world.mapHalf, dunes = SC.duneSpots(wv.half), sky = SC.skylineSpots(far0), ruins = SC.ruinSpots(sky);
-  check('모래 언덕은 전부 맵 가장자리 바깥에 있다', dunes.length > 40 && dunes.every((d) => Math.max(Math.abs(d.x), Math.abs(d.z)) >= wv.half + 4), `${dunes.length}`);
+  const far0 = wv.half - CONFIG.world.mapHalf, sky = SC.skylineSpots(far0), ruins = SC.ruinSpots(sky);
+  {
+    // 맵 둘레의 언덕 띠: 맵 안과 가장자리 바로 옆은 평지(0), 띠 안에서만 솟고, 띠 밖(먼 건물 쪽)은 다시 평지
+    const HK = S.hills, Hh = wv.half, hs = [];
+    let flatIn = true, flatOut = true;
+    for (let a = -Hh - HK.start - HK.reach - 20; a <= Hh + HK.start + HK.reach + 20; a += 3.7) for (let b = -Hh - HK.start - HK.reach - 20; b <= Hh + HK.start + HK.reach + 20; b += 3.7) {
+      const h = SC.hillHeight(a, b, Hh), d = Math.max(Math.abs(a), Math.abs(b)) - Hh;
+      if (d <= HK.start && h !== 0) flatIn = false;
+      if (d >= HK.start + HK.reach && h !== 0) flatOut = false;
+      if (d > HK.start && d < HK.start + HK.reach) hs.push(h);
+    }
+    const top = Math.max(...hs), grid = SC.hillCells(Hh), inner = Hh + HK.start;
+    check(`언덕은 전부 맵 가장자리 바깥에 있다 (맵 안은 평지, 띠 ${HK.reach}m 안에서만 솟는다, 가장 높은 곳 ${top.toFixed(1)}m)`,
+      flatIn && flatOut && top > HK.maxH * 0.6 && top <= HK.maxH + HK.rough + 1e-9 && hs.every((h) => h >= -HK.rough) && hs.filter((h) => h > 2).length > hs.length * 0.4, `${top}`);
+    check('언덕 격자는 맵 안쪽(평지)을 그리지 않는다 (솟은 곳은 빠짐없이 덮는다)',
+      grid.cells.length > 500 && grid.cells.length < grid.n * grid.n * 0.75
+      && grid.cells.every(([ci, cj]) => { const x0 = -grid.E + ci * grid.cell, z0 = -grid.E + cj * grid.cell; return Math.max(Math.abs(x0), Math.abs(x0 + grid.cell), Math.abs(z0), Math.abs(z0 + grid.cell)) >= inner - grid.cell - 1e-9; }),
+      `${grid.cells.length} / ${grid.n * grid.n}`);
+    // 덤불·눈 더미: 맵 안에 무리 지어 흩어지고, 길(비스듬한 길 포함)과 벽 자리에는 없다
+    const m5 = createWorld({ mode: 'mission', mission: 5 }), sc = SC.scrubSpots(m5.half, m5.roads, m5.walls), K2 = S.scrub;
+    const onR = (p) => m5.roads.some(([rx, rz, w, l, yaw = 0]) => { const dx = p.x - rx, dz = p.z - rz, cs = Math.cos(yaw), sn = Math.sin(yaw); return Math.abs(dx * cs - dz * sn) < w / 2 && Math.abs(dx * sn + dz * cs) < l / 2; });
+    check(`덤불 ${sc.length}개(≤ ${K2.count}): 맵 안, 길·벽 자리에는 없다, 크기 ${K2.min}~${K2.max}m, 늘 같은 자리`,
+      sc.length > K2.count * 0.6 && sc.length <= K2.count && m5.roads.some((r) => r[4]) && sc.every((p) => Math.abs(p.x) <= m5.half && Math.abs(p.z) <= m5.half && !onR(p) && p.size >= K2.min && p.size <= K2.max
+        && !m5.walls.some((w) => Math.hypot(p.x - w.x, p.z - w.z) < Math.min(w.hw, w.hl)))
+      && JSON.stringify(SC.scrubSpots(m5.half, m5.roads, m5.walls)) === JSON.stringify(sc) && K2.max < 1.6, `${sc.length}`);
+  }
   check(`먼 건물 ${L.skyline.count}채는 전부 맵 밖 멀리(가장자리에서 40m 넘게) 있고, 그중 가까운 ${L.skyline.ruins}채(탑 제외)가 폐허 모델`,
     sky.length === L.skyline.count && sky.every((s) => s.d >= far0 + L.skyline.near && s.d <= far0 + L.skyline.far + 1 && s.d > wv.half + 40) && ruins.size === L.skyline.ruins && [...ruins].every((i) => !sky[i].tower));
   const bp = sky.map(SC.buildingParts);
@@ -1700,11 +1724,11 @@ console.log('\n[실사풍 3D 모델 (models/) — 파일이 온전하고 판정�
     `horizon ${horizon.map(Math.round)} fog ${fogC} zenith ${zenith.map(Math.round)}`);
   const cloudy = SC.skyPixel([0.3, 0.5, -0.8], sun, () => 1), clear = SC.skyPixel([0.3, 0.5, -0.8], sun, () => 0);
   check('하늘: 구름이 낀 곳은 맑은 곳과 색이 다르고, 모든 값이 0~255 안', cloudy.some((v, i) => Math.abs(v - clear[i]) > 8) && [...cloudy, ...clear, ...zenith, ...horizon].every((v) => v >= 0 && v <= 255));
-  // 삼각형: 배경을 하나도 가리지 않고 전부 그린다고 쳐도 상한 안 (언덕 반구 = 가로칸×세로칸×2 − 가로칸, 잔돌 20면체 = 20, 그림자용 돌 = 80)
+  // 삼각형: 배경을 하나도 가리지 않고 전부 그린다고 쳐도 상한 안 (언덕 = 격자 칸 × 2, 잔돌·덤불 20면체 = 20, 그림자용 돌 = 80)
   const tri = (world) => {
-    const D = S.dunes, boxes = sky.filter((_, i) => !ruins.has(i)).map(SC.buildingParts).reduce((a, ps) => a + ps.length * 10, 0);
-    return S.groundSeg * S.groundSeg * 2 + SC.duneSpots(world.half).length * (D.segW * D.segH * 2 - D.segW)
-      + (S.pebbles + world.walls.length * S.rubblePerWall) * 20 + S.scorch * 2
+    const boxes = sky.filter((_, i) => !ruins.has(i)).map(SC.buildingParts).reduce((a, ps) => a + ps.length * 10, 0);
+    return S.groundSeg * S.groundSeg * 2 + SC.hillCells(world.half).cells.length * 2 * 2      // 언덕은 그림자도 드리운다 (두 번 그린다)
+      + (S.pebbles + world.walls.length * S.rubblePerWall + SC.scrubSpots(world.half, world.roads, world.walls).length) * 20 + S.scorch * 2
       + world.walls.reduce((a, w) => a + SC.wallColumns(w).length * 12, 0)
       + world.rocks.length * ((propTris.rock || 0) + 80 * 2) + L.skyline.ruins * (propTris.ruin || 0) + boxes;
   };
@@ -1714,7 +1738,7 @@ console.log('\n[실사풍 3D 모델 (models/) — 파일이 온전하고 판정�
   check(`배경 전부 + 가장 무거운 탱크 ${FLD}대 + 드론 10대를 그려도 삼각형 상한 안`, CONFIG.perf.sceneryTriangles + maxTris * FLD + (propTris.drone || 0) * 10 <= CONFIG.perf.maxTriangles,
     `${CONFIG.perf.sceneryTriangles + maxTris * FLD + (propTris.drone || 0) * 10}`);
   check('배경 숫자가 config.look 에 있다 (sky · scenery · skyline)',
-    [L.sky.w, L.sky.h, L.sky.cloudCover, S.groundSeg, S.dunes.step, S.pebbles, S.scorch, S.wallSeg, L.skyline.ruins, L.skyline.boxTile, L.skyline.towerMaxH].every(Number.isFinite));
+    [L.sky.w, L.sky.h, L.sky.cloudCover, S.groundSeg, S.hills.cell, S.hills.maxH, S.scrub.count, S.pebbles, S.scorch, S.wallSeg, L.skyline.ruins, L.skyline.boxTile, L.skyline.towerMaxH].every(Number.isFinite));
 }
 
 console.log('\n[포탑 자세 — 격파된 표적이 되살아나면 포탑·포신이 제자리로 돌아온다]');
@@ -2319,6 +2343,53 @@ console.log('\n[화면 켜 두기 — 전투 중에는 폰 화면이 꺼지지 �
   }
   const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
   check('게임 루프가 전투 중일 때만 화면을 켜 둔다 (main.js)', main.includes('createWakeLock()') && main.includes('wake.set(playing())'));
+}
+
+console.log('\n[화질 — 선명하게 시작하고, 버거우면 화소 배율을 낮춘다]');
+{
+  const { createQuality } = await import('../js/quality.js');
+  const K = CONFIG.look.quality;
+  const run = (q, fps, sec) => { const out = []; for (let t = 0; t < sec; t += 1 / fps) { const r = q.sample(1 / fps); if (r) out.push(r); } return out; };
+  {
+    const q = createQuality(K.ratio);
+    check('60프레임이 나오면 처음 화질(가장 선명) 그대로 둔다', run(q, 60, 40).length === 0 && q.ratio === K.ratio);
+  }
+  {
+    const q = createQuality(K.ratio);
+    const early = run(q, 25, K.warmup + K.lowTime - 0.5);
+    const first = run(q, 25, 1.5);
+    check('프레임이 계속 낮으면 한 단계 낮춘다 (잠깐 지켜본 뒤에)', early.length === 0 && first.length === 1 && first[0] === K.ratio - K.step, `${early} / ${first}`);
+    const rest = run(q, 25, 120);
+    check(`계속 버거우면 ${K.min} 까지 내려가고 그 아래로는 안 내려간다 (한 번에 한 단계씩)`, q.ratio === K.min && rest[rest.length - 1] === K.min && rest.every((r, i) => (i ? rest[i - 1] : first[0]) - r === K.step), `${rest}`);
+  }
+  {
+    const q = createQuality(K.ratio);
+    run(q, 60, K.warmup + 1);
+    for (let i = 0; i < 40; i++) q.sample(1.5);          // 다른 앱을 보다 돌아온 긴 프레임들
+    check('아주 긴 프레임(탭을 가렸다 돌아옴)은 세지 않는다', q.ratio === K.ratio);
+    const spike = [];
+    for (let i = 0; i < 600; i++) { const r = q.sample(i % 30 === 0 ? 1 / 20 : 1 / 60); if (r) spike.push(r); }
+    check('가끔 한 번 튀는 프레임으로는 낮추지 않는다', spike.length === 0);
+  }
+  {
+    const q = createQuality(K.ratio);
+    run(q, 25, K.warmup + K.lowTime + 1);                 // 한 단계 내려감
+    const low = q.ratio;
+    const up = run(q, 60, K.settle + K.highTime + 1);     // 여유가 오래 이어짐 → 한 번 올려 본다
+    const down = run(q, 25, K.settle + K.lowTime + 1);    // 올렸더니 다시 버거움 → 내리고, 그 배율을 상한으로
+    const again = run(q, 60, 120);
+    check('여유가 생기면 한 번 올려 보고, 다시 버거우면 내린 뒤로는 올리지 않는다 (오르락내리락하지 않는다)',
+      low === K.ratio - K.step && up.length === 1 && up[0] === K.ratio && down[0] === low && again.length === 0 && q.ratio === low && q.cap === low, `${up} / ${down} / ${again}`);
+  }
+  {
+    const q = createQuality(1);
+    check('화소 배율이 원래 낮은 화면(1배)은 더 낮추지 않는다', run(q, 20, 60).length === 0 && q.ratio === 1);
+  }
+  const rsrc = readFileSync(new URL('../js/render.js', import.meta.url), 'utf8'), msrc = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  check('폰에서도 계단 현상 없이 그리고(안티에일리어싱), 화질 조절은 게임 루프에서 guard 로 감싼다',
+    rsrc.includes('antialias: true') && rsrc.includes('QL.ratio') && rsrc.includes('function setRatio') && msrc.includes("guard('화질'") && msrc.includes('quality.sample(rawDt)'));
+  const hsrc = readFileSync(new URL('../index.html', import.meta.url), 'utf8'), csrc = readFileSync(new URL('../css/style.css', import.meta.url), 'utf8');
+  check('화면 가장자리 어둡기(비네트)는 누르기를 가로막지 않는다', hsrc.includes('id="vignette"') && /#vignette \{[^}]*pointer-events: none/.test(csrc));
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);

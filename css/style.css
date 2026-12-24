@@ -305,3 +305,5 @@ body.touch #cmdBtns button { width: 60px; height: 52px; }
 body.started #missionInfo { display: none; }
 @media (max-width: 620px) { #missionCards { grid-template-columns: repeat(3, 1fr); } }
 @media (max-height: 520px) { .panel.wide { padding: 14px 20px; } .panel.wide h1 { font-size: 24px; } .panel.wide .sub { margin: 2px 0 8px; } }
+/* 화면 가장자리를 살짝 어둡게: 가운데 전장에 눈이 가고 깊이감이 생긴다 (누르기는 통과) */
+#vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 46%, rgba(12,9,6,0) 55%, rgba(12,9,6,.32) 100%); }

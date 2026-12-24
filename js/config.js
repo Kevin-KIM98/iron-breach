@@ -112,8 +112,13 @@ export const CONFIG = {
       cloudScale: 1.6, cloudCover: 0.5, cloudAmount: 0.8, sunGlow: 0.45 },
     // 땅·언덕·잔돌·그을음·벽 모양 (전부 장식 — 충돌·판정과 무관)
     scenery: {
-      groundSeg: 48, groundVar: 0.12,                 // 땅 밝기 얼룩 (타일 무늬가 반복돼 보이지 않게)
-      dunes: { step: 14, far: 26, segW: 14, segH: 5, minR: 10, maxR: 19, minH: 3, maxH: 8, color: 0xdcb07c, tile: 3 },
+      groundSeg: 64, groundVar: 0.17,                 // 땅 밝기 얼룩 (타일 무늬가 반복돼 보이지 않게)
+      dunes: { color: 0xdcb07c },                     // 맵 둘레 언덕의 색 (테마마다 다르다. plain = 땅 무늬 없이 색만, shade = 골짜기 어둡기)
+      // 맵 둘레의 언덕 띠 (이어진 지형 한 장): 가장자리에서 start(m) 떨어진 곳부터 솟아 reach(m) 에서 다시 땅으로 내려간다
+      // cell = 격자 한 칸(m) · minH~maxH = 능선 높이 · scale = 굴곡 한 덩이의 크기(m) · rough = 잔굴곡(m) · tile = 무늬 한 장의 크기(m) · shade = 골짜기 어둡기
+      hills: { start: 3, reach: 56, cell: 4.5, minH: 2.5, maxH: 17, scale: 46, rough: 1.6, tile: 16, shade: 0.3, slope: 0.9 },     // slope = 비탈일수록 어둡게 하는 정도
+      // 땅에 흩어진 덤불·풀포기 (장식 — 밟고 지나간다): 수 · 크기(m) · 무리 짓는 정도(0~1) · 무리 한 덩이의 크기(m)
+      scrub: { count: 300, min: 0.45, max: 1.25, clump: 0.56, scale: 30, colors: [0x7d7a45, 0x9a8a55, 0x5f6a3a] },
       pebbles: 240, pebbleMin: 0.1, pebbleMax: 0.42, rubblePerWall: 5,
       scorch: 16, scorchMin: 3, scorchMax: 7.5, scorchOpacity: 0.34,
       wallSeg: 1.3, wallDrop: 0.4, wallEndDrop: 0.35, wallBaseShade: 0.72,   // 벽 윗선이 들쭉날쭉 (판정 상자에서 최대 0.75m 낮아짐)
@@ -149,8 +154,12 @@ export const CONFIG = {
         ground: { url: null, tile: 30, color: 0xe6ebf1 },                 // url: null = 눈밭 무늬를 기기에서 그린다 (밭고랑 줄무늬)
         road: { url: 'textures/road.jpg', tile: 10, color: 0x8f8579 },
         sky: { horizon: 0xdbe3ea, mid: 0xcfd9e4, zenith: 0x8ea4bd, sun: 0xfff6e6, cloud: 0xf6f8fb, cloudShade: 0xb9c2cd, cloudCover: 0.62, cloudAmount: 0.9, sunGlow: 0.35 },
-        dunes: { color: 0xe2e8ee }, furrow: { lines: 6, color: 'rgba(118,104,92,.30)', width: 5 } },                 // 밭고랑: 무늬 한 장의 줄 수 · 색 · 굵기(px)
+        dunes: { color: 0xeef2f7, plain: true, shade: 0.42 }, scrub: [0xf6f9fc, 0xe2e9f1, 0xf0f4f8, 0x6e6558], furrow: { lines: 6, color: 'rgba(118,104,92,.30)', width: 5 } },                 // 밭고랑: 무늬 한 장의 줄 수 · 색 · 굵기(px)
     },
+    // 화질: 화소 배율(높을수록 선명) — 폰도 계단 현상 없이(안티에일리어싱) ratio 로 시작하고, 프레임이 lowFps 아래로 lowTime 초 이어지면 step 씩 min 까지 낮춘다
+    // highFps 이상이 highTime 초 이어지면 한 번 올려 본다. warmup·settle = 시작 직후·바꾼 직후 지켜보는 시간(초), skipDt = 이보다 긴 프레임은 세지 않는다
+    quality: { ratio: 2, min: 1, step: 0.25, lowFps: 42, lowTime: 2.5, highFps: 57, highTime: 15, warmup: 3, settle: 4, skipDt: 0.25,
+      reflect: 0.45 },     // 하늘빛 반사 세기 (탱크의 쇠 표면에 하늘이 비친다, 0 = 끔)
     // 숲의 나무 (장식 — 숨겨 주는 규칙은 config.woods): 나무 사이 간격·흩뜨림(m), 높이, 아래쪽 반지름, 색(줄기·잎·눈 얹힌 잎), 숲 바닥 색·진하기
     woods: { spacing: 4.8, jitter: 1.7, minH: 5.5, maxH: 9, radius: 1.75, trunk: 0x4a3a2a, leaf: 0x2e4a36, snowLeaf: 0xe2eaf0, floor: 0x33402f, floorOpacity: 0.3, maxTrees: 420, roadGap: 1.5 },     // roadGap = 길 가장자리에서 이만큼(m)은 나무를 세우지 않는다
     // 폭발·연기 연출 (전술 시점에서 멀리서도 보이게 크게)

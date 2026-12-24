@@ -157,25 +157,90 @@ export function buildGround(scene, aniso, look = lookFor('desert')) {
   scene.add(ground);
 }
 
-// ── 맵 가장자리 모래 언덕: 둥글고 매끈한 언덕 두 줄 (모래 무늬) ──
-// 언덕 자리 (테스트에서도 쓴다): 맵 둘레에 두 겹
-export function duneSpots(H) {
-  const D = CONFIG.look.scenery.dunes, pts = [], r = seeded(1234);
-  for (const off of [8, D.far]) for (let a = -H - off; a <= H + off; a += D.step) pts.push([a, -H - off], [a, H + off], [-H - off, a], [H + off, a]);
-  return pts.map(([x, z], i) => {
-    const far = i >= pts.length / 2 ? 1.35 : 1;
-    return { x: x + (r() - 0.5) * 6, z: z + (r() - 0.5) * 6, sx: (D.minR + r() * (D.maxR - D.minR)) * far, sy: (D.minH + r() * (D.maxH - D.minH)) * far, sz: (D.minR + r() * (D.maxR - D.minR)) * far, turn: r() * Math.PI };
-  });
+// ── 맵 둘레의 언덕 띠: 굴곡진 능선이 전장을 둘러싼다 (이어진 지형 한 장 — 장식, 맵 밖이라 갈 수 없는 곳) ──
+const hillNoise = makeNoise(1234);
+// 그 자리의 언덕 높이(m). 맵 안과 가장자리 바로 옆(start)은 0, 띠의 가운데가 가장 높고 reach 에서 다시 0 (테스트에서도 쓴다)
+export function hillHeight(x, z, H, K = CONFIG.look.scenery.hills) {
+  const d = Math.max(Math.abs(x), Math.abs(z)) - H - K.start;
+  if (d <= 0 || d >= K.reach) return 0;
+  // 띠 안에서는 굴곡 무늬의 마루(값이 0.5 인 곳)를 따라 능선이 제멋대로 뻗는다 → 가장자리와 나란한 둑처럼 보이지 않는다
+  const t = d / K.reach, env = smooth(0, 0.3, t) * (1 - smooth(0.72, 1, t));
+  const big = hillNoise(x / K.scale + 31, z / K.scale + 57, 3), crest = Math.pow(1 - Math.abs(2 * big - 1), 1.4), fine = hillNoise(x / (K.scale / 4) + 9, z / (K.scale / 4) + 3, 2);
+  return env * (K.minH + crest * (K.maxH - K.minH) + (fine - 0.5) * 2 * K.rough);
+}
+// 언덕 격자의 칸들 [가로 번호, 세로 번호] — 맵 안쪽(평지)은 그리지 않는다. n = 한 변의 칸 수, x0 = 첫 줄의 좌표
+export function hillCells(H, K = CONFIG.look.scenery.hills) {
+  const E = H + K.start + K.reach, n = Math.ceil(2 * E / K.cell), cell = 2 * E / n, cells = [], inner = H + K.start - cell;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x0 = -E + i * cell, z0 = -E + j * cell;
+    if (Math.max(Math.abs(x0), Math.abs(x0 + cell)) < inner && Math.max(Math.abs(z0), Math.abs(z0 + cell)) < inner) continue;
+    cells.push([i, j]);
+  }
+  return { n, cell, E, cells };
 }
 export function buildDunes(scene, H, aniso, look = lookFor('desert')) {
-  const D = look.dunes;
-  const geo = new THREE.SphereGeometry(1, D.segW, D.segH, 0, Math.PI * 2, 0, Math.PI / 2);
-  const mat = new THREE.MeshStandardMaterial({ color: D.color, roughness: 1 });
-  groundTile(mat, look, D.tile, aniso);
-  const pts = duneSpots(H), inst = new THREE.InstancedMesh(geo, mat, pts.length), o = new THREE.Object3D();
+  const K = CONFIG.look.scenery.hills, { n, cell, E, cells } = hillCells(H, K), W = n + 1;
+  const pos = new Float32Array(W * W * 3), col = new Float32Array(W * W * 3), uv = new Float32Array(W * W * 2), hs = new Float32Array(W * W);
+  const warm = look.name === 'desert';
+  for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) {
+    const k = j * W + i, x = -E + i * cell, z = -E + j * cell, h = hillHeight(x, z, H, K);
+    hs[k] = h;
+    pos[k * 3] = x; pos[k * 3 + 1] = h > 0 ? h - 0.05 : -0.6; pos[k * 3 + 2] = z;     // 평지 쪽 끝은 땅 밑으로 넣어 이음매가 안 보이게
+    uv[k * 2] = x / K.tile; uv[k * 2 + 1] = z / K.tile;
+  }
+  // 색: 능선은 밝게, 골은 어둡게 (사막 = 붉은 그늘, 눈 = 푸른 그늘) + 큰 얼룩
+  for (let k = 0; k < W * W; k++) {
+    const x = pos[k * 3], z = pos[k * 3 + 2], t = Math.min(1, hs[k] / K.maxH), blot = hillNoise(x / 19 + 70, z / 19 + 11, 2) - 0.5;
+    const v = 1 - (look.dunes.shade || K.shade) * (1 - t) + blot * 0.16;
+    col[k * 3] = warm ? v : v * (1 - (1 - t) * 0.12); col[k * 3 + 1] = warm ? v * (1 - (1 - t) * 0.05) : v * (1 - (1 - t) * 0.05); col[k * 3 + 2] = warm ? v * (1 - (1 - t) * 0.13) : v;
+  }
+  const idx = [];
+  for (const [i, j] of cells) { const a = j * W + i, b = a + 1, c = a + W, d = c + 1; idx.push(a, c, b, b, c, d); }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  // 비탈은 더 어둡게: 위에서 내려다봐도 능선과 골이 또렷하게 보인다
+  const nor = geo.attributes.normal;
+  for (let k = 0; k < W * W; k++) { const f = 1 - K.slope * (1 - nor.getY(k)); col[k * 3] *= f; col[k * 3 + 1] *= f; col[k * 3 + 2] *= f; }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const mat = new THREE.MeshStandardMaterial({ color: look.dunes.color, roughness: 1, vertexColors: true });
+  if (!look.dunes.plain) groundTile(mat, look, 1, aniso);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.receiveShadow = true; mesh.castShadow = true;
+  scene.add(mesh);
+}
+
+// ── 덤불·풀포기(사막) / 눈 더미·마른 덤불(설원): 평지가 밋밋하지 않게 무리 지어 흩뿌린다 (장식 — 밟고 지나간다) ──
+const scrubNoise = makeNoise(4242);
+export function scrubSpots(half, roads = [], walls = []) {
+  const K = CONFIG.look.scenery.scrub, r = seeded(977), out = [];
+  // 길은 비스듬할 수 있다(yaw) → 길 기준 좌표로 돌려서 본다
+  const onRoad = (x, z) => roads.some(([rx, rz, w, l, yaw = 0]) => {
+    const dx = x - rx, dz = z - rz, cs = Math.cos(yaw), sn = Math.sin(yaw);
+    return Math.abs(dx * cs - dz * sn) < w / 2 + 1.2 && Math.abs(dx * sn + dz * cs) < l / 2 + 1.2;
+  });
+  const inWall = (x, z) => walls.some((w) => Math.hypot(x - w.x, z - w.z) < Math.max(w.hw, w.hl) + 0.6);
+  let guard = 0;
+  while (out.length < K.count && guard++ < K.count * 40) {
+    const x = (r() * 2 - 1) * half, z = (r() * 2 - 1) * half, size = K.min + r() * r() * (K.max - K.min), turn = r() * 6.28, tone = r();
+    if (scrubNoise(x / K.scale + 13, z / K.scale + 29, 2) < K.clump || onRoad(x, z) || inWall(x, z)) continue;     // 무리 지어 난다 (빈 곳은 빈 대로)
+    out.push({ x, z, size, turn, tone });
+  }
+  return out;
+}
+export function buildScrub(scene, world, look = lookFor('desert')) {
+  const K = CONFIG.look.scenery.scrub, pts = scrubSpots(world.half, world.roads, world.walls), colors = look.scrub || K.colors;
+  if (!pts.length) return;
+  const inst = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true }), pts.length);
+  const o = new THREE.Object3D(), c = new THREE.Color();
   pts.forEach((p, i) => {
-    o.position.set(p.x, -0.4, p.z); o.scale.set(p.sx, p.sy, p.sz); o.rotation.y = p.turn;
+    const kind = Math.min(colors.length - 1, Math.floor(p.tone * colors.length)), low = look.name === 'snow' && kind < colors.length - 1;     // 눈 더미는 낮고 넓게 (마지막 색 = 마른 덤불)
+    o.position.set(p.x, 0, p.z); o.rotation.set(0, p.turn, 0);
+    o.scale.set(p.size * (low ? 1.7 : 1), p.size * (low ? 0.32 : 0.62), p.size * (low ? 1.3 : 0.9));
     o.updateMatrix(); inst.setMatrixAt(i, o.matrix);
+    inst.setColorAt(i, c.setHex(colors[kind]).multiplyScalar(0.86 + (p.tone * 7 % 1) * 0.28));
   });
   inst.receiveShadow = true;
   scene.add(inst);

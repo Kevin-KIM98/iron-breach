@@ -6,7 +6,7 @@ import { DEG, dirFromYawPitch, clamp } from './sim/math.js';
 import { makeVehicleMesh, addBossParts, makeDroneMesh, makePickupMesh, makeSquadMesh } from './models.js';
 import { requestAllModels, onModelReady, makeModelVehicle, makeModelSubTurret, makeModelDrone, spinDroneRotors } from './modelassets.js';
 import { turretPose } from './pose.js';
-import { buildSky, buildGround, buildDunes, buildRocks, buildSkyline, buildWalls, buildDebris, buildWoods, lookFor, applyTile } from './scenery.js';
+import { buildSky, buildGround, buildDunes, buildRocks, buildSkyline, buildWalls, buildDebris, buildWoods, buildScrub, lookFor, applyTile } from './scenery.js';
 
 const SKY_COLOR = new THREE.Color(CONFIG.look.sky.horizon);      // 지평선·안개 색 (전장 모습에 따라 바뀐다)
 const IS_TOUCH = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
@@ -27,8 +27,11 @@ const PALETTE = {
 };
 
 export function createRenderer(canvas, world) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !IS_TOUCH, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, IS_TOUCH ? 1.5 : 2));
+  // 폰도 계단 현상 없이 선명하게 그린다. 버거운 기기는 화질 조절기(js/quality.js)가 화소 배율을 낮춘다 → setRatio
+  const QL = CONFIG.look.quality;
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  let ratio = Math.min(window.devicePixelRatio || 1, QL.ratio);
+  renderer.setPixelRatio(ratio);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -61,12 +64,22 @@ export function createRenderer(canvas, world) {
   const aniso = Math.min(IS_TOUCH ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
   requestAllModels();        // 탱크·배경 모델을 배경에서 받기 시작 (받는 대로 바뀐다)
   buildSky(scene, SUN_OFF, look.sky);
+  if (QL.reflect > 0 && scene.background && scene.background.isTexture) {
+    // 하늘 그림을 주변 빛으로도 쓴다: 탱크의 쇠 표면에 하늘빛이 비쳐 덩어리감이 산다 (시작할 때 한 번만 계산)
+    try {
+      const pm = new THREE.PMREMGenerator(renderer);
+      scene.environment = pm.fromEquirectangular(scene.background).texture;
+      scene.environmentIntensity = QL.reflect;
+      pm.dispose();
+    } catch (e) { scene.environment = null; }
+  }
   buildGround(scene, aniso, look);
   if (world.mode === 'range') buildRangeMarks(scene);
   else buildRoads(scene, world.roads, aniso, look.road);
   buildSkyline(scene, world.half - CONFIG.world.mapHalf);
   buildDunes(scene, world.half, aniso, look);
   buildDebris(scene, world, look);
+  buildScrub(scene, world, look);
   buildWoods(scene, world.woods, look, world.roads);
 
   const tmpO = new THREE.Object3D();
@@ -300,6 +313,7 @@ export function createRenderer(canvas, world) {
   }
   resize();
   window.addEventListener('resize', resize);
+  function setRatio(r) { ratio = r; renderer.setPixelRatio(r); resize(); }
 
   // ── 카메라: 전술 시점 — 남쪽 하늘에서 북쪽을 비스듬히 내려다본다 (화면 위 = 적진, 화면 오른쪽 = −x) ──
   function updateTactical(cam) {
@@ -788,7 +802,7 @@ export function createRenderer(canvas, world) {
     if (v) v.group.visible = !on;
   }
 
-  return { renderer, scene, camera, updateCamera, updateTactical, groundAt, setSelection, markOrder, onEvent, sync, render, setSightMode, resize, fx, look, view };
+  return { renderer, scene, camera, updateCamera, updateTactical, groundAt, setSelection, markOrder, onEvent, sync, render, setSightMode, resize, setRatio, get ratio() { return ratio; }, fx, look, view };
 }
 
 function joinGeos(list) {

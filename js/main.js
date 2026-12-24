@@ -15,6 +15,7 @@ import { createAudio } from './audio.js';
 import { createFpsMeter, fpsLine } from './fpsmeter.js';
 import { createGuard } from './guard.js';
 import { createWakeLock } from './wakelock.js';
+import { createQuality } from './quality.js';
 
 const params = new URLSearchParams(location.search);
 const TEST = params.has('test');
@@ -72,6 +73,7 @@ function setMuted(m) {
 
 // 전투 중에는 화면이 저절로 꺼지지 않게 한다 (일시정지·결과 화면에서는 풀어 준다)
 const wake = createWakeLock();
+let quality = null;      // 화질 조절기 (프레임이 떨어지면 화소 배율을 낮춘다)
 
 const TC = CONFIG.tactics.camera;
 // 카메라가 보는 곳: 화면 가운데의 땅 (x, z) · 거리. 처음(시작·배치 화면 뒤)에는 전장 전체를 멀리서
@@ -84,6 +86,7 @@ try {
     unlocked: save.unlocked, tank: save.tank, upgrades: save.upgrades, cmd: save.cmd, scrap: save.scrap, best: save.stars[missionN - 1] || 0,
   });
   R = createRenderer($('game'), world);
+  quality = createQuality(R.ratio);
   T = createTactics(world);
   ui = createUI(world, {
     onBuy: (key) => buy(world, key),
@@ -313,6 +316,8 @@ function tick(now) {
   guard('화면', () => R.sync(dt));
   guard('그리기', () => R.render());
   guard('HUD', () => ui.update(dt, R.camera, T));
+  // 화질: 전투 중 프레임이 떨어지면 화소 배율을 낮춘다 (멈춘 화면에서는 재지 않는다)
+  if (playing()) guard('화질', () => { const r = quality.sample(rawDt); if (r) R.setRatio(r); });
 
   stats.frames++;
   if (fpsEl) {
@@ -328,7 +333,7 @@ const fpsMeter = createFpsMeter(CONFIG.perf.fpsInterval);
 if (fpsEl) fpsEl.classList.add('show');
 // 화면 검수용 손잡이
 window.__IB = {
-  world, R, T, cam, stats, audio, guard, save, wake,
+  world, R, T, cam, stats, audio, guard, save, wake, get quality() { return quality; },
   openShop, closeShop, beginBattle, showResult, openDeploy,
   command,                                             // 'all' | 'advance' | 'stop' | 'recon' | 'strike' (버튼과 같다) · 'order' = 전군 돌격 ↔ 정지
   tap(x, z) { return tapGround([x, 0, z]); },          // 전장의 땅 (x, z) 를 누른 것과 같다
