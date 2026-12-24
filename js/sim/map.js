@@ -47,7 +47,27 @@ function ruin(out, cx, cz, w, d, yawDeg, missing = []) {
 // ── 기지 탈환 미션 전장 (200×200m): 남쪽(−z)에서 출발해 북쪽(+z)의 적 기지를 탈환한다 ──
 // slots: 아군 배치 자리 { x, z, yaw, row: 'front'|'mid'|'rear', hint: 자동 배치가 놓는 전차 }
 // enemies: 적의 자리 { type, x, z, yaw, line } — line 번호가 같은 적끼리 한 방어선 (마지막 번호 = 기지 수비대)
+// woods: 숲(나무 줄) { x, z, hw, hl, yaw } — 안의 부대를 숨겨 준다 (포탄·이동은 막지 않는다)
+// 매복 미션: route = 적 행렬이 지나는 길목 [[x, z], …] (첫 점에서 나타나 마지막 점으로 빠져나간다), convoy = 나타나는 순서 [{ t: 초, type }]
 const S = (x, z, row, hint) => ({ x, z, yaw: 0, row, hint });
+const W = (x, z, hw, hl, yawDeg = 0) => ({ x, z, hw, hl, yaw: yawDeg * DEG });
+const C = (t, type) => ({ t, type });
+// 꺾이는 길: 점들을 잇는 도로 조각 [x, z, 폭, 길이, 각도] (이음매가 비지 않게 폭만큼 겹친다)
+export function roadPath(points, width = 12) {
+  const out = [];
+  for (let i = 0; i + 1 < points.length; i++) {
+    const [ax, az] = points[i], [bx, bz] = points[i + 1];
+    out.push([(ax + bx) / 2, (az + bz) / 2, width, Math.hypot(bx - ax, bz - az) + width * 0.6, Math.atan2(bx - ax, bz - az)]);
+  }
+  return out;
+}
+export function inWoods(woods, x, z) {
+  for (const w of woods) {
+    const dx = x - w.x, dz = z - w.z, c = Math.cos(w.yaw), sn = Math.sin(w.yaw);
+    if (Math.abs(dx * c - dz * sn) <= w.hw && Math.abs(dx * sn + dz * c) <= w.hl) return true;
+  }
+  return false;
+}
 const E = (type, x, z, line) => ({ type, x, z, yaw: Math.PI, line });
 const K = (type, x, z) => ({ type, x, z });
 
@@ -79,7 +99,26 @@ const MISSION_LAYOUTS = [
       pickups: [K('repair', -52, -10), K('ammo', 54, -6)],
     };
   },
-  // 2. 폐허 방어선 — 정찰 4 + 주력 5, 폐허 뒤 방어선 + 서쪽 옆구리
+  // 2. 설원 매복 — 길을 따라오는 적 행렬 8대(정찰 3 + 주력 4 + 중전차 1)를 나무숲에 숨어 기습한다
+  () => {
+    const path = [[100, 46], [60, 36], [0, 30], [-50, 32], [-100, 48]];
+    return {
+      base: null, walls: [],
+      playerStart: { x: 0, z: -24, yaw: 0 },
+      roads: roadPath(path),
+      route: [[60, 36], [0, 30], [-50, 32], [-93, 46]], entry: { x: 94, z: 44, yaw: Math.atan2(-40, -10) },
+      convoy: [C(5, 'scout'), C(9, 'scout'), C(14, 'main'), C(19, 'main'), C(24, 'scout'), C(29, 'main'), C(34, 'main'), C(40, 'heavy')],
+      // 동쪽 숲(길이 지나는 곳): 적 행렬은 이 숲을 빠져나와야 보인다 → 싸움이 전장 가운데 길 위에서 벌어진다
+      woods: [W(0, -24, 66, 7), W(-10, 8, 10, 6, 8), W(36, 12, 10, 6, -6), W(-16, 58, 52, 4, 5), W(-86, -6, 4, 42), W(86, -12, 4, 36), W(80, 41, 20, 13)],
+      rocks: [rock(-70, -62, 3.0), rock(72, -60, 3.2), rock(-62, 74, 3.6), rock(66, 76, 3.4), rock(-40, -52, 2.2), rock(48, -50, 2.4)],
+      crates: [],
+      slots: [S(-16, -21, 'front', 'light'), S(-44, -21, 'front', 'medium'), S(16, -21, 'front', 'medium'), S(44, -21, 'front', 'light'),
+        S(-30, -28, 'rear', 'heavy'), S(30, -28, 'rear', 'heavy'), S(-10, 8, 'mid', 'inf'), S(36, 12, 'mid', 'inf')],
+      enemies: [],
+      pickups: [K('repair', 0, -50)],
+    };
+  },
+  // 3. 폐허 방어선 — 정찰 4 + 주력 5 + 보병 2, 폐허 뒤 방어선 + 서쪽 옆구리
   () => {
     const walls = [];
     const base = { x: 12, z: 66 };
@@ -95,15 +134,15 @@ const MISSION_LAYOUTS = [
       rocks: [rock(-60, -62, 3.2), rock(62, -60, 3.0), rock(-30, -10, 2.4), rock(12, -8, 2.2), rock(50, -14, 2.6), rock(-80, 46, 4.4),
         rock(82, 50, 4.0), rock(-20, 44, 2.6), rock(44, 42, 2.4), rock(-48, 60, 3.0), rock(-84, -80, 4.2), rock(84, -82, 4.4)],
       crates: [crate(-6, -72), crate(-7.4, -70.6), crate(8, -68), crate(-34, 18), crate(10, 22), crate(40, 16), crate(6, 52), crate(18, 53)],
-      slots: [S(-34, -34, 'front', 'light'), S(0, -30, 'front', 'light'), S(34, -34, 'front', 'medium'), S(-18, -56, 'mid', 'medium'),
+      slots: [S(-34, -34, 'front', 'light'), S(0, -30, 'front', 'inf'), S(34, -34, 'front', 'medium'), S(-18, -56, 'mid', 'medium'),
         S(18, -56, 'mid', 'medium'), S(-40, -74, 'rear', 'heavy'), S(40, -74, 'rear', 'heavy')],
-      enemies: [E('main', -30, 26, 0), E('main', 8, 30, 0), E('scout', -56, 28, 0), E('scout', 50, 26, 0),
+      enemies: [E('main', -30, 26, 0), E('main', 8, 30, 0), E('scout', -56, 28, 0), E('scout', 50, 26, 0), E('inf', -30, 38, 0), E('inf', 26, 40, 0),
         E('scout', -76, 2, 1), E('main', -66, 10, 1),
         E('main', 3, 62, 2), E('main', 22, 68, 2), E('scout', 12, 76, 2)],
       pickups: [K('repair', -34, -4), K('repair', 62, 38), K('ammo', 42, -12)],
     };
   },
-  // 3. 포대 고지 — 정찰 3 + 주력 6 + 대전차포 3
+  // 4. 포대 고지 (설원) — 정찰 3 + 주력 6 + 대전차포 3. 접근로 양쪽의 나무숲에 숨어 다가간다
   () => {
     const walls = [];
     const base = { x: 0, z: 68 };
@@ -116,11 +155,12 @@ const MISSION_LAYOUTS = [
     walls.push(wall(-43, 36, 6, 90), wall(-29, 36, 6, 90), wall(29, 36, 6, 90), wall(43, 36, 6, 90), wall(-7, 40, 6, 90), wall(7, 40, 6, 90));
     return {
       base, walls,
+      woods: [W(-64, -22, 13, 6, 14), W(64, -24, 13, 6, -14), W(0, -58, 24, 5), W(-78, 30, 4, 26), W(78, 30, 4, 26)],
       rocks: [rock(-64, -60, 3.4), rock(66, -62, 3.2), rock(-18, -24, 2.6), rock(20, -26, 2.4), rock(-52, 6, 3.0), rock(54, 8, 2.8),
         rock(-80, 40, 4.4), rock(80, 42, 4.2), rock(-22, 24, 2.2), rock(22, 22, 2.4), rock(-46, 62, 3.2), rock(48, 64, 3.0),
         rock(-84, -82, 4.4), rock(84, -80, 4.2)],
       crates: [crate(-6, -74), crate(-7.4, -72.6), crate(8, -70), crate(-26, 8), crate(26, 8), crate(-5, 54), crate(6, 55)],
-      slots: [S(-36, -30, 'front', 'light'), S(0, -28, 'front', 'medium'), S(36, -30, 'front', 'light'), S(-20, -52, 'mid', 'medium'),
+      slots: [S(-36, -30, 'front', 'light'), S(0, -28, 'front', 'medium'), S(36, -30, 'front', 'inf'), S(-20, -52, 'mid', 'medium'),
         S(20, -52, 'mid', 'medium'), S(-44, -72, 'rear', 'heavy'), S(0, -68, 'rear', 'heavy'), S(44, -72, 'rear', 'heavy')],
       enemies: [E('main', -26, 10, 0), E('main', 0, 14, 0), E('main', 26, 10, 0), E('scout', -52, 16, 0), E('scout', 52, 16, 0),
         E('atgun', -36, 36, 1), E('atgun', 36, 36, 1), E('atgun', 0, 40, 1),
@@ -139,6 +179,7 @@ export function missionLayout(n) {
     half: H,
     playerStart: { x: 0, z: -86, yaw: 0 },
     roads: [[0, 0, 12, H * 2, 0]],          // [x,z,폭,길이,각도] 화면 표시용
+    woods: [], route: null, entry: null, convoy: [],
     ...L,
   };
 }

@@ -258,13 +258,16 @@ export function createAudio({ muted = false } = {}) {
   // 매 프레임: 엔진·궤도·드론 소리와 장전 완료음. active = 게임이 진행 중인가(일시정지·정비소가 아님)
   function update(world, active, throttle) {
     const p = world.player;
-    if (p.alive && prevReload > 0 && p.reload <= 0) play('reload', 0.9);
+    if (p.alive && prevReload > 0 && p.reload <= 0 && !world.tactical) play('reload', 0.9);     // 직접 조종할 때만 장전 완료음
     prevReload = p.reload;
     st.running = !!ctx && ctx.state === 'running';
     if (!st.running) return;
     const t = ctx.currentTime;
-    const on = active && p.alive && world.state === 'playing';
-    const sp = Math.min(1, Math.abs(p.speed) / p.cfg.maxSpeed);
+    // 전술 지휘: 내 부대 가운데 가장 빨리 달리는 전차의 소리
+    let lead = p;
+    if (world.tactical) for (const u of world.allies) if (u.alive && (!lead.alive || Math.abs(u.speed) / u.cfg.maxSpeed > Math.abs(lead.speed) / lead.cfg.maxSpeed)) lead = u;
+    const on = active && lead.alive && world.state === 'playing';
+    const sp = Math.min(1, Math.abs(lead.speed) / lead.cfg.maxSpeed);
     const rpm = Math.min(1, 0.12 + 0.75 * sp + (throttle ? 0.13 : 0));
     const f = (30 + 42 * rpm) * (A.enginePitch[world.tankKey] || 1);
     eng.o1.frequency.setTargetAtTime(f, t, 0.12);

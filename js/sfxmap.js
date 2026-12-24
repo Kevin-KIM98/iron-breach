@@ -21,11 +21,12 @@ export function panOf(x, z, L) {
 }
 
 // ev: 시뮬레이션 이벤트, L: { x, z, yaw, playerId } (내 탱크 위치·카메라 방향)
+// 전술 지휘에서는 L: { x, z = 화면이 보는 곳, yaw: 0, playerId, tactical: true, distMul = 거리 배수 (멀리 내려다보므로 화면 안의 소리는 가깝게 들리게) }
 // 반환: [{ cue, vol(0~1), pan(-1~1) }]
 export function cuesFor(ev, L) {
   const A = CONFIG.audio;
   const at = (cue, min = 0, mul = 1) => {
-    const d = ev.pos ? Math.hypot(ev.pos[0] - L.x, ev.pos[2] - L.z) : 0;
+    const d = ev.pos ? Math.hypot(ev.pos[0] - L.x, ev.pos[2] - L.z) * (L.distMul || 1) : 0;
     const vol = Math.max(min, distGain(d)) * mul;
     return vol > A.minVol ? [{ cue, vol: Math.min(1, vol), pan: ev.pos ? panOf(ev.pos[0], ev.pos[2], L) : 0 }] : [];
   };
@@ -33,20 +34,27 @@ export function cuesFor(ev, L) {
 
   switch (ev.type) {
     case 'fire':
+      if (L.tactical) return at(ev.sub != null ? 'fireSmall' : ev.team === 'player' ? 'fire' : 'fireFar', A.feedbackMin);    // 지휘 전차도 부대 하나: 거리만큼
       if (ev.player) return ui('fire');
       return at(ev.sub != null ? 'fireSmall' : 'fireFar');
     case 'mg': return ui('mg');
     case 'hit':
+      if (L.tactical) return at(ev.engine ? 'clangBig' : 'clang');
       if (ev.id === L.playerId) return [];                       // 내가 맞은 소리는 playerHit 가 낸다
       if (!ev.byPlayer) return at('clang');
       return at(ev.engine ? 'clangBig' : 'clang', A.feedbackMin);   // 내가 맞힌 소리는 멀어도 들리게
     case 'crit': return at('crit', A.feedbackMin);
     case 'ricochet': return ev.byPlayer ? at('ricochet', A.feedbackMin) : ui('ricochet');
-    case 'playerHit': return ui('hurt', Math.min(1, 0.55 + ev.dmg / 200));
+    case 'playerHit': return L.tactical ? [] : ui('hurt', Math.min(1, 0.55 + ev.dmg / 200));     // 전술 지휘: 지휘 전차도 부대 하나 (hit 의 소리로 충분)
     case 'mgHit': return at('tick', 0, 0.5);
     case 'impact': return at('thud');
     case 'explosion': return at('explosion');
     case 'destroyed':
+      if (L.tactical) {
+        if (ev.soft) return ev.team === 'player' ? ui('allyDown', 0.8) : at('thud', A.feedbackMin);        // 보병 분대는 폭발하지 않는다
+        if (ev.team === 'player') return [...at('destroyed', A.feedbackMin), ...ui('allyDown', 0.8)];
+        return ev.enemyType === 'boss' ? ui('bossDown') : [...at('destroyed', A.feedbackMin), ...ui('kill', 0.7)];
+      }
       if (ev.id === L.playerId) return ui('destroyed');
       if (ev.enemyType === 'boss') return ui('bossDown');
       if (ev.kind === 'ally') return [...at('destroyed'), ...ui('allyDown', 0.8)];          // 아군을 잃었다
@@ -55,7 +63,7 @@ export function cuesFor(ev, L) {
     case 'droneDown': return at('pop', A.feedbackMin);
     case 'droneArm': return at('arm', A.feedbackMin);
     case 'broken': return at(ev.kind === 'wall' ? 'crumble' : 'crate');
-    case 'atWarn': return ev.target == null || ev.target === L.playerId ? ui('warn') : [];   // 아군을 겨누는 경고는 울리지 않는다
+    case 'atWarn': return L.tactical || ev.target == null || ev.target === L.playerId ? ui('warn') : [];   // 직접 조종할 때 아군을 겨누는 경고는 울리지 않는다
     case 'pickup': return ui('pickup');
     case 'scrapGet': return ui('coin');
     case 'bought': return ui('buy');
@@ -70,6 +78,8 @@ export function cuesFor(ev, L) {
     case 'undeployed': return ui('click');
     case 'deployDenied': case 'cmdDenied': return ui('deny');
     case 'order': return ui('order');
+    case 'unitOrder': return ui('order', 0.7);         // 부대에 내린 명령 (이동 · 공격 · 돌격 · 정지)
+    case 'convoy': case 'escaped': return ui('warn');  // 적 행렬이 나타났다 · 빠져나갔다
     case 'focus': return ui('focus');
     case 'support': return ui('radio');
     case 'reconOn': return ui('ping');
@@ -83,6 +93,7 @@ export function cuesFor(ev, L) {
 // 사건 → 폰 진동 (없으면 0). 숫자는 config.audio.vibrate
 export function vibrateFor(ev, L) {
   const V = CONFIG.audio.vibrate;
+  if (L.tactical) return ev.type === 'destroyed' && !ev.soft ? (ev.team === 'player' ? V.hit : V.kill) : 0;      // 전술 지휘: 격파될 때만
   if (ev.type === 'fire' && ev.player) return V.fire;
   if (ev.type === 'playerHit' && ev.dmg > 0) return V.hit;
   if (ev.type === 'destroyed' && ev.byPlayer && ev.kind !== 'ally' && ev.id !== L.playerId) return V.kill;

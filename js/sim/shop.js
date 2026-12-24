@@ -135,6 +135,7 @@ export function swapTank(world, key) {
   const p = world.player;
   const ratio = p.hp / p.maxHp;
   world.tankKey = key;
+  if (p.adef) p.adef.body = key;         // 전술 지휘: 지휘 전차의 생김새
   applyLoadout(world);
   p.hp = Math.max(1, Math.round(p.maxHp * ratio));
   p.speed = 0;

@@ -8,9 +8,14 @@ import { newId } from './map.js';
 
 export function emit(world, ev) { world.events.push(ev); }
 
+// 차체(판정 상자·기본 움직임) 이름 → 숫자 묶음
+export function bodyCfg(name) {
+  return name === 'atgun' ? CONFIG.atgunBody : name === 'boss' ? CONFIG.bossBody : name === 'inf' ? CONFIG.infBody : CONFIG.tanks[name];
+}
+
 export function enemyCfg(type) {
   const def = CONFIG.enemies[type];
-  const body = def.body === 'atgun' ? CONFIG.atgunBody : def.body === 'boss' ? CONFIG.bossBody : CONFIG.tanks[def.body];
+  const body = bodyCfg(def.body);
   const extra = def.body === 'boss' ? { engine: CONFIG.boss.engine, sub: CONFIG.boss.sub } : {};
   return {
     ...body, ...extra, name: def.name, hp: def.hp, damage: def.damage, reload: def.reload,
@@ -23,7 +28,7 @@ export function enemyCfg(type) {
 export function allyCfg(type, level = 0) {
   const def = CONFIG.allies.types[type], U = CONFIG.command.ally;
   return {
-    ...CONFIG.tanks[def.body], cls: def.name, name: def.name,
+    ...bodyCfg(def.body), cls: def.name, name: def.name,
     hp: Math.round(def.hp * (1 + U.hp * level)), damage: def.damage * (1 + U.damage * level), reload: def.reload,
     maxSpeed: def.maxSpeed, reverseSpeed: def.maxSpeed * 0.5,
     turnRate: def.turnRate, turretRate: def.turretRate,
@@ -36,6 +41,7 @@ export function makeTank(kind, team, cfg, x, z, yaw, extra = {}) {
     id: newId(), kind, team, cfg, label: extra.label || '', enemyType: extra.enemyType || null,
     def: extra.enemyType ? CONFIG.enemies[extra.enemyType] : null,
     allyType: extra.allyType || null, spot: 0,
+    cover: false, revealT: 0,          // 숲 안에 있나 · 포를 쏴서 드러난 남은 시간
     x, z, yaw, speed: 0,
     turretYaw: yaw, gunPitch: 0, desiredPitch: 0, outOfRange: false,
     hp, maxHp: hp, alive: true,
@@ -58,6 +64,8 @@ export function aimHeight(t) {
 }
 
 export function allTanks(world) { return [world.player, ...world.allies, ...world.targets, ...world.enemies]; }
+// 내 편에서 살아 있는 부대 (지휘 전차 + 배치한 전차·보병)
+export function myUnits(world) { return [world.player, ...world.allies].filter((t) => t.alive); }
 
 // ── 위치 도우미 ──
 export function turretPivot(t) {
@@ -123,7 +131,7 @@ export function castSegment(world, p0, p1, ignoreId, ignoreTeam) {
         const h = segmentBox(p0, p1, box);
         if (h) take(h.t, 'tank', tk, { part, hit: h });
       }
-    } else {
+    } else if (!tk.cfg.soft) {           // 쓰러진 보병은 아무것도 가리지 않는다
       const h = segmentBox(p0, p1, hullBox(tk));
       if (h) take(h.t, 'wreck', tk, { hit: h });
     }
@@ -208,6 +216,8 @@ export function fireShell(world, t, errYaw = 0, errPitch = 0) {
   spawnShell(world, m, d, t.ammo, t, damage);
   t.reload = t.cfg.reload;
   t.recoil = 1;
+  t.revealT = CONFIG.woods.reveal;     // 쏘면 숲에 숨어 있어도 드러난다
+  if (world.tactical && t.team === 'enemy') t.spot = Math.max(t.spot, CONFIG.tactics.fireSpot);
   if (t === world.player) world.stats.shots++;
   emit(world, { type: 'fire', pos: m, dir: d, ammo: t.ammo, id: t.id, player: t === world.player, team: t.team, damage });
   if (t.ammo === 'HE') {
@@ -225,14 +235,16 @@ export function shellHit(world, s, hit) {
     const tk = hit.obj;
     direct = tk;
     if (byPlayer) world.stats.hits++;
-    const arm = armorCheck(hit.hit, s.ammo, tk.def && tk.def.frontRicochet);
+    // 보병(soft)은 장갑이 없다: 도탄 없이 그대로 피해
+    const arm = tk.cfg.soft ? { face: 'side', angle: 0, ricochet: false, mul: 1 } : armorCheck(hit.hit, s.ammo, tk.def && tk.def.frontRicochet);
     if (arm.ricochet) {
       if (byPlayer) world.stats.ricochets++;
       emit(world, { type: 'ricochet', pos, id: tk.id, angle: arm.angle, part: hit.part, byPlayer });
     } else {
       const engine = hit.part === 'engine';                 // 보스 엔진: 맞은 면과 상관없이 ×2
       const base = Math.round(s.damage * (engine ? tk.cfg.engine.mul : arm.mul));
-      const oneShot = byPlayer && oneShotTarget(tk);          // 쉬운 난이도: 관통하면 그 한 발로 격파
+      // 쉬운 난이도: 관통하면 그 한 발로 격파 (전술 지휘에서는 내 부대 모두의 포탄이 그렇다)
+      const oneShot = (byPlayer || (world.tactical && s.team === 'player')) && oneShotTarget(tk);
       const dmg = oneShot ? Math.max(base, tk.hp) : base;
       const crit = rollCrit(world, tk, arm.face, dmg);
       emit(world, { type: 'hit', pos, id: tk.id, dmg, face: arm.face, angle: arm.angle, part: hit.part, ammo: s.ammo, byPlayer, engine, crit, oneShot });
@@ -242,7 +254,7 @@ export function shellHit(world, s, hit) {
         emit(world, { type: 'crit', id: tk.id, pos, time: CONFIG.crit.duration });
       }
     }
-    if (byPlayer) world.hitstop = CONFIG.feel.hitstop;
+    if (byPlayer && !world.tactical) world.hitstop = CONFIG.feel.hitstop;
   } else if (hit.kind === 'drone') {
     if (byPlayer) world.stats.hits++;
     emit(world, { type: 'hit', pos, id: hit.obj.id, dmg: Math.round(s.damage), face: 'side', angle: 0, part: 'drone', byPlayer });
@@ -301,7 +313,7 @@ export function explode(world, pos, radius, maxDmg, team, ownerId, skipTank, ski
 
 export function applyDamage(world, tk, dmg, sourceId, fromPos) {
   if (!tk.alive || dmg <= 0) return;
-  if (tk === world.player && world.godMode) dmg = 0;
+  if (world.godMode && (tk === world.player || (world.tactical && tk.team === 'player'))) dmg = 0;      // 검수용 무적 (전술 지휘: 내 부대 모두)
   const byPlayer = sourceId != null && sourceId === world.player.id;
   tk.hp -= dmg;
   if (tk === world.player) {
@@ -317,15 +329,22 @@ export function applyDamage(world, tk, dmg, sourceId, fromPos) {
     tk.hp = 0; tk.alive = false; tk.speed = 0;
     tk.pop = { y: 0, vy: CONFIG.target.popVy, rot: 0 };
     tk.wreckAge = 0;
-    emit(world, { type: 'destroyed', id: tk.id, pos: [tk.x, 1.5, tk.z], enemyType: tk.enemyType, allyType: tk.allyType, kind: tk.kind, team: tk.team, byPlayer });
-    if (tk === world.player) {
+    emit(world, { type: 'destroyed', id: tk.id, pos: [tk.x, 1.5, tk.z], enemyType: tk.enemyType, allyType: tk.allyType, kind: tk.kind, team: tk.team, byPlayer, soft: !!tk.cfg.soft });
+    if (tk.team === 'player' && world.tactical) {
+      // 전술 지휘: 지휘 전차도 부대 하나다. 내 부대를 모두 잃어야 진다
+      if (world.mission) world.mission.losses++;
+      if (!myUnits(world).length) {
+        world.state = 'lost';
+        emit(world, { type: 'gameOver', won: false, why: 'wiped' });
+      }
+    } else if (tk === world.player) {
       world.state = 'lost';
       emit(world, { type: 'gameOver', won: false });
     } else if (tk.kind === 'ally') {
       if (world.mission) world.mission.losses++;
     } else {
       world.stats.kills++;
-      if (byPlayer && tk.kind === 'enemy') world.slowmo = CONFIG.feel.killSlow.time;   // 내가 격파: 잠깐 슬로모션 (타격감)
+      if (byPlayer && tk.kind === 'enemy' && !world.tactical) world.slowmo = CONFIG.feel.killSlow.time;   // 직접 조종할 때 내가 격파: 잠깐 슬로모션
       if (tk.kind === 'target') tk.respawn = CONFIG.target.respawn;
       if (tk.def) {
         // 잔해에 가려지지 않게 차체 바로 옆에 떨어뜨린다
@@ -352,6 +371,11 @@ export function damageDrone(world, d, dmg, sourceId) {
 // 스크랩을 땅에 떨어뜨린다 (바로 쌓이지 않는다 — 가까이 가서 주워야 한다)
 export function dropScrap(world, x, z, amount) {
   if (amount <= 0) return;
+  if (world.tactical) {                // 전술 지휘: 주우러 가지 않아도 바로 들어온다
+    world.scrap += amount;
+    emit(world, { type: 'scrapGet', amount, pos: [x, 2.2, z] });
+    return;
+  }
   const S = CONFIG.scrap;
   world.scraps.push({ id: newId(), x, z, amount, pulled: false });
   if (world.scraps.length > S.maxOnField) {
@@ -418,7 +442,7 @@ export function resolveTankCollisions(world, t) {
     if (n) normals.push(n);
   }
   for (const o of allTanks(world)) {
-    if (o === t) continue;
+    if (o === t || (!o.alive && o.cfg.soft)) continue;
     const h = o.cfg.hull;
     if (Math.abs(o.x - t.x) > 12 || Math.abs(o.z - t.z) > 12) continue;
     const n = pushOutOfBox(t, { x: o.x, z: o.z, yaw: o.yaw, hw: h.w / 2, hl: h.l / 2 }, r * 0.8);

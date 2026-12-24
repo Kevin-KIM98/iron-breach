@@ -1,53 +1,31 @@
-// 화면 위 표시 (HTML) — 시뮬레이션 상태를 읽어 갱신만 한다
+// 화면 위 표시 (HTML · 2D 캔버스) — 시뮬레이션 상태를 읽어 갱신만 한다
+// 전술 지휘 화면: 부대 목록(왼쪽) · 미니맵(오른쪽 위) · 명령 버튼(아래) · 부대 위의 체력 막대와 명령 선(캔버스) · 정비소
 import * as THREE from '../vendor/three/three.module.js';
 import { CONFIG } from './config.js';
-import { wrapAngle, clamp } from './sim/math.js';
 import { shopItems, playerCfg, tankList } from './sim/shop.js';
-import { deployPoints, enemiesLeft, alliesLeft } from './sim/mission.js';
-import { IS_TOUCH } from './input.js';
+import { deployPoints, enemiesLeft } from './sim/mission.js';
+import { myUnits } from './sim/core.js';
 
 const $ = (id) => document.getElementById(id);
+const UNIT_NAME = { light: '경전차', medium: '중형', heavy: '중전차', inf: '보병' };
+export const unitName = (u) => (u.kind === 'player' ? '지휘' : UNIT_NAME[u.allyType] || '전차');
 
+// handlers: onBuy(key) · onSwap(key) · onChip(id) 부대 목록을 눌렀다 · onMini(x, z) 미니맵을 눌렀다 · corners() 지금 화면 네 귀퉁이가 보는 땅
 export function createUI(world, handlers = {}) {
   const el = {
-    reticle: $('gunReticle'), ring: document.querySelector('#gunReticle .ring'), range: $('range'), scope: $('scope'),
-    hpFill: $('hpFill'), hpText: $('hpText'), speed: $('speed'),
-    iconHull: $('iconHull'), iconTurret: $('iconTurret'),
-    ammoAP: $('ammoAP'), ammoHE: $('ammoHE'), heCount: $('heCount'), heat: $('heatFill'),
-    shots: $('sShots'), hits: $('sHits'), acc: $('sAcc'), ric: $('sRic'), kills: $('sKills'), dmg: $('sDmg'),
-    floaters: $('floaters'), bars: $('bars'), toast: $('toast'), radar: $('radar'),
-    mode: $('modeText'), scrap: $('scrap'), banner: $('banner'),
+    floaters: $('floaters'), toast: $('toast'), mode: $('modeText'), scrap: $('scrap'), banner: $('banner'), objective: $('objective'), hint: $('hint'),
     shop: $('shop'), shopItems: $('shopItems'), shopCmd: $('shopCmd'), shopScrap: $('shopScrap'), shopMsg: $('shopMsg'),
-    capBar: $('capBar'), capFill: $('capFill'), capText: $('capText'), baseMark: $('baseMark'), baseDist: $('baseDist'),
-    hitMark: $('hitMark'), leadMark: $('leadMark'), lockMark: $('lockMark'),
-    cOrder: $('cOrder'), cFocus: $('cFocus'), cRecon: $('cRecon'), cStrike: $('cStrike'),
-    bossBar: $('bossBar'), bossFill: $('bossFill'),
-    shopTanks: $('shopTanks'), startTanks: $('startTanks'), tankName: $('tankName'),
-    hitDirs: $('hitDirs'), dmgFlash: $('dmgFlash'),
-    tAmmo: $('tAmmo'), tFireRing: document.querySelector('#tFire circle'), tMgFill: document.querySelector('#tMg i'),
+    capBar: $('capBar'), capFill: $('capFill'), capText: $('capText'),
+    cAll: $('cAll'), cAdvance: $('cAdvance'), cStop: $('cStop'), cRecon: $('cRecon'), cStrike: $('cStrike'),
+    shopTanks: $('shopTanks'), startTanks: $('startTanks'),
+    over: $('tacOver'), chips: $('unitChips'), mini: $('mini'),
   };
-  const RING = 163.4, TRING = 182.2;
   const v = new THREE.Vector3();
   const floaters = [];
-  const hitMarks = [];
-  let toastT = 0, bannerT = 0, flashA = 0, markT = 0;
-  const F = CONFIG.feel;
-  const rctx = el.radar.getContext('2d');
-  const barEls = new Map();
-
-  function barFor(o, label, cls) {
-    let b = barEls.get(o.id);
-    if (!b) {
-      const wrap = document.createElement('div');
-      if (cls) wrap.className = cls;
-      wrap.innerHTML = '<div class="lbl"></div><div class="tb"><i></i></div>';
-      wrap.querySelector('.lbl').textContent = label || '';
-      el.bars.appendChild(wrap);
-      b = { wrap, lbl: wrap.querySelector('.lbl'), tb: wrap.querySelector('.tb'), fill: wrap.querySelector('i'), hasLabel: !!label };
-      barEls.set(o.id, b);
-    }
-    return b;
-  }
+  let toastT = 0, bannerT = 0, hintT = 0;
+  const octx = el.over.getContext('2d'), mctx = el.mini.getContext('2d');
+  const LT = CONFIG.look.tactics;
+  const hex = (n) => '#' + n.toString(16).padStart(6, '0');
 
   function project(pos, camera) {
     v.set(pos[0], pos[1], pos[2]).project(camera);
@@ -58,16 +36,22 @@ export function createUI(world, handlers = {}) {
     const d = document.createElement('div');
     d.className = cls; d.textContent = text;
     el.floaters.appendChild(d);
-    floaters.push({ d, pos: [pos[0], pos[1] + 1.2, pos[2]], t: 0, life: 1.1, dx: (Math.random() - 0.5) * 30 });
+    floaters.push({ d, pos: [pos[0], pos[1] + 1.2, pos[2]], t: 0, life: 1.3, dx: (Math.random() - 0.5) * 30 });
     if (floaters.length > 24) floaters.shift().d.remove();
     return d;
   }
-  function toast(text, time = 1.6) { el.toast.textContent = text; el.toast.classList.add('show'); toastT = time; }
+  function toast(text, time = 1.8) { el.toast.textContent = text; el.toast.classList.add('show'); toastT = time; }
   function banner(big, small = '') {
     el.banner.innerHTML = '';
     el.banner.append(big);
     if (small) { const s = document.createElement('small'); s.textContent = small; el.banner.append(s); }
-    el.banner.classList.add('show'); bannerT = 2.2;
+    el.banner.classList.add('show'); bannerT = 2.6;
+  }
+  // 아래쪽 안내 글 (조작법 · 드론 보낼 곳 고르기). time 이 0 이면 지울 때까지 남는다
+  function hint(text, time = 0) {
+    el.hint.textContent = text || '';
+    el.hint.classList.toggle('show', !!text);
+    hintT = text ? time : 0;
   }
 
   // ── 정비소 ──
@@ -104,13 +88,12 @@ export function createUI(world, handlers = {}) {
       const t = list.find((x) => x.key === c.key);
       setText(c.name, tankLabel(t));
       setText(c.fx, `체력 ${t.cfg.hp} · 피해 ${Math.round(t.cfg.damage)}\n장전 ${t.cfg.reload.toFixed(1)}초 · 속도 ${f1(t.cfg.maxSpeed)} m/s`);
-      setText(c.price, t.current ? '✔ 타는 중' : t.unlocked ? '바꿔 타기' : `🔒 미션 ${t.unlockMission} 클리어 시 해금`);
+      setText(c.price, t.current ? '✔ 지휘 전차' : t.unlocked ? '이 전차로 바꾸기' : `🔒 미션 ${t.unlockMission} 클리어 시 해금`);
       c.b.classList.toggle('cur', t.current);
       c.b.classList.toggle('lock', !t.unlocked);
       c.b.classList.toggle('off', !t.unlocked);
     }
     const cur = list.find((x) => x.current);
-    if (cur) setText(el.tankName, tankLabel(cur));
   }
 
   const WHY = { closed: '전투 중에는 살 수 없습니다', max: '이미 최대 단계입니다' };
@@ -159,54 +142,21 @@ export function createUI(world, handlers = {}) {
     if (open) { el.shopMsg.className = ''; refreshShop(); }
   }
 
-  const FACE = { front: '정면', side: '측면', rear: '후면', top: '상부' };
-  const CMD_WHY = { locked: '이 미션에서는 쓸 수 없습니다', empty: '남은 횟수가 없습니다', cooldown: '아직 준비 중입니다', aim: '땅이나 적을 조준하고 누르세요', none: '조준한 곳에 적이 없습니다' };
-  // 조준점 명중 표시 (✕): 명중 = 흰색, 격파 = 크고 빨갛게
-  function mark(cls, time) {
-    if (cls === 'hit' && markT > 0 && el.hitMark.classList.contains('kill')) return;     // 격파 표시가 떠 있으면 덮지 않는다
-    el.hitMark.className = cls; markT = time;
-    el.hitMark.style.opacity = 1;
-  }
+  const CMD_WHY = { locked: '이 미션에서는 쓸 수 없습니다', empty: '남은 횟수가 없습니다', cooldown: '아직 준비 중입니다', aim: '보낼 곳을 누르세요', none: '발견된 적만 공격할 수 있습니다', nobody: '먼저 부대를 고르세요' };
+  const WHY_LOST = { escaped: ['작전 실패', '적이 너무 많이 빠져나갔습니다'], wiped: ['부대 전멸', '모든 부대를 잃었습니다'] };
   function onEvent(ev) {
-    const p = world.player;
+    const M = world.mission;
     switch (ev.type) {
-      case 'hit':
-        if (!ev.byPlayer) break;
-        mark('hit', F.hitMark);
-        if (ev.oneShot) break;                 // 한 방 격파: 바로 뜨는 「격파!」와 겹치지 않게 피해 숫자는 생략
-        if (ev.crit) {
-          const d = floater(ev.pos, `치명타! -${ev.dmg}`, 'f-engine');
-          const sm = document.createElement('small');
-          sm.textContent = `엔진 손상 · ${CONFIG.crit.duration}초간 느려짐`;
-          d.appendChild(sm);
-        }
-        else if (ev.engine) floater(ev.pos, `엔진! -${ev.dmg}`, 'f-engine');
-        else floater(ev.pos, ev.part === 'drone' ? `-${ev.dmg}` : `-${ev.dmg} ${FACE[ev.face]}`, ev.face === 'rear' ? 'f-crit' : 'f-dmg');
-        break;
-      case 'ricochet': if (ev.byPlayer) floater(ev.pos, '도탄!', 'f-ric'); else floater([p.x, 2.5, p.z], '도탄!', 'f-ric f-small'); break;
-      case 'splash': if (ev.id !== p.id) floater(ev.pos, `-${ev.dmg}`, 'f-dmg f-small'); break;
-      case 'mgHit': if (ev.id !== p.id && Math.random() < 0.35) floater(ev.pos, `-${ev.dmg}`, 'f-small'); break;
+      case 'ricochet': floater(ev.pos, '도탄', 'f-ric f-small'); break;
       case 'destroyed':
-        if (ev.id === p.id) break;
-        if (ev.kind === 'ally') {
-          floater([ev.pos[0], ev.pos[1] + 1.5, ev.pos[2]], '아군 격파됨', 'f-lost');
-          toast(`아군 ${CONFIG.allies.types[ev.allyType] ? CONFIG.allies.types[ev.allyType].name : '전차'}를 잃었습니다`);
-          break;
-        }
-        if (ev.byPlayer) mark('kill', F.killMark);
-        floater([ev.pos[0], ev.pos[1] + 1.5, ev.pos[2]], ev.enemyType === 'boss' ? '요새전차 격파!' : '격파!', ev.byPlayer ? 'f-kill' : 'f-kill f-small');
+        if (ev.team === 'player') {
+          floater([ev.pos[0], ev.pos[1] + 1.5, ev.pos[2]], '격파됨', 'f-lost');
+          toast(`${ev.kind === 'player' ? '지휘 전차' : CONFIG.allies.types[ev.allyType] ? CONFIG.allies.types[ev.allyType].name : '전차'}를 잃었습니다`);
+        } else if (ev.kind === 'enemy') floater([ev.pos[0], ev.pos[1] + 1.5, ev.pos[2]], ev.enemyType === 'boss' ? '요새전차 격파!' : '격파!', 'f-kill');
         break;
-      case 'droneDown':
-        if (ev.team === 'player') { floater(ev.pos, '아군 드론 격추됨', 'f-lost f-small'); break; }
-        if (ev.byPlayer) mark('kill', F.hitMark);
-        floater(ev.pos, '격추!', 'f-kill f-small');
-        break;
-      case 'ammoDenied': toast('고폭탄이 없습니다'); break;
-      case 'ammo': if (ev.empty) toast('고폭탄 소진 — 철갑탄으로 전환'); break;
-      case 'overheat': toast('기관총 과열!'); break;
-      case 'atWarn': if (ev.target == null || ev.target === p.id) toast('⚠ 대전차포 조준! 움직이세요'); break;
-      case 'droneArm': if (ev.target == null || ev.target === p.id) toast('⚠ 드론 폭발 직전!'); break;
-      case 'pickup': floater(ev.pos, ev.kind === 'repair' ? `+${ev.amount} 수리` : `+${ev.amount} 고폭탄`, 'f-heal'); break;
+      case 'droneDown': floater(ev.pos, ev.team === 'player' ? '드론 격추됨' : '격추!', ev.team === 'player' ? 'f-lost f-small' : 'f-kill f-small'); break;
+      case 'atWarn': toast('⚠ 대전차포가 조준 중!'); break;
+      case 'pickup': if (ev.kind === 'repair') floater(ev.pos, `+${ev.amount} 수리`, 'f-heal'); break;
       case 'bought': {
         const c = cards.get(ev.key);
         if (c) { c.b.classList.remove('flash'); void c.b.offsetWidth; c.b.classList.add('flash'); }
@@ -221,12 +171,12 @@ export function createUI(world, handlers = {}) {
       }
       case 'tankSwap': {
         const t = CONFIG.tanks[ev.tank];
-        shopMsg(`${t.cls} 「${t.name}」 탑승`, 'good');
+        shopMsg(`지휘 전차: ${t.cls} 「${t.name}」`, 'good');
         refreshShop();
         break;
       }
       case 'swapDenied':
-        shopMsg(ev.why === 'locked' ? `미션 ${CONFIG.unlocks[ev.tank]} 클리어 시 해금됩니다` : ev.why === 'same' ? '지금 타고 있는 탱크입니다' : '전투를 시작하기 전에만 바꿔 탈 수 있습니다', ev.why === 'same' ? 'good' : 'bad');
+        shopMsg(ev.why === 'locked' ? `미션 ${CONFIG.unlocks[ev.tank]} 클리어 시 해금됩니다` : ev.why === 'same' ? '지금 지휘 전차입니다' : '전투를 시작하기 전에만 바꿀 수 있습니다', ev.why === 'same' ? 'good' : 'bad');
         break;
       case 'unlock': {
         const t = CONFIG.tanks[ev.tank];
@@ -235,259 +185,212 @@ export function createUI(world, handlers = {}) {
       }
       case 'scrapGet': floater(ev.pos, `+${ev.amount} 스크랩`, 'f-scrap'); break;
       case 'missionStart':
-        banner(`미션 ${ev.n} 「${world.mission.def.name}」`, `적 기지를 점령하세요 — 적 ${ev.enemies}대 · 아군 ${ev.allies}대`);
+        if (M.kind === 'ambush') banner(`미션 ${ev.n} 「${M.def.name}」`, `길을 지나는 적 ${M.total}대를 격파하세요 — ${M.def.maxEscape}대까지는 놓쳐도 됩니다`);
+        else banner(`미션 ${ev.n} 「${M.def.name}」`, `적 기지를 점령하세요 — 적 ${ev.enemies}대 · 내 부대 ${ev.allies + 1}`);
         break;
-      case 'order': toast(ev.order === 'advance' ? '▲ 전군 전진!' : '■ 자리 사수 — 배치한 자리로'); break;
-      case 'focus': toast('◎ 집중 사격!'); break;
+      case 'convoy': toast('⚠ 적 행렬이 나타났습니다 — 화면 왼쪽 위 길', 3); break;
+      case 'escaped': toast(`적 1대가 빠져나갔습니다 (${M.escaped} / ${M.def.maxEscape}대까지)`, 2.4); break;
+      case 'order': toast(ev.order === 'advance' ? '▲ 전군 돌격!' : '■ 전군 정지'); break;
+      case 'unitOrder':
+        if (ev.kind === 'advance') toast(`▲ 돌격 — ${ev.n}개 부대가 보이는 적에게 나아갑니다`);
+        else if (ev.kind === 'stop') toast(`■ 정지 — ${ev.n}개 부대`);
+        break;
       case 'support': toast(ev.kind === 'recon' ? `◉ 정찰 드론 출격 (남은 ${ev.left}회)` : `✹ 자폭 드론 편대 출격 (남은 ${ev.left}회)`); break;
-      case 'reconOn': toast(ev.found ? `◉ 정찰 드론: 적 ${ev.found}대 발견 — 아군이 사격합니다` : '◉ 정찰 드론 도착 — 근처에 적이 없습니다'); break;
+      case 'reconOn': toast(ev.found ? `◉ 정찰 드론: 적 ${ev.found}대 발견` : '◉ 정찰 드론 도착 — 근처에 적이 없습니다'); break;
       case 'cmdDenied': { const t = CMD_WHY[ev.why]; if (t) toast(t); break; }
       case 'captureStart': toast('⚑ 기지 점령 시작! 원 안에서 버티세요', 2.4); break;
-      case 'captured': banner('기지 탈환!', '임무 완수'); break;
-      case 'playerHit': {
-        flashA = Math.min(1, flashA + ev.dmg / 80);
-        if (ev.from) {
-          const ang = Math.atan2(ev.from[0] - p.x, ev.from[1] - p.z);
-          const d = document.createElement('div');
-          el.hitDirs.appendChild(d);
-          hitMarks.push({ d, ang, t: 0 });
-          if (hitMarks.length > 6) hitMarks.shift().d.remove();
-        }
-        break;
-      }
+      case 'captured': if (ev.kind === 'ambush') banner('매복 성공!', '적 행렬을 막았습니다'); else banner('기지 탈환!', '임무 완수'); break;
+      case 'gameOver': if (!ev.won) { const w = WHY_LOST[ev.why] || WHY_LOST.wiped; banner(w[0], w[1]); } break;
     }
   }
 
-  // aim = { lead: 움직이는 적의 예측 지점, lock: 조준 보정이 잡은 상대 } (없으면 null)
-  function update(dt, camera, camYaw, pred, aimDist, sight, aim = {}) {
-    const p = world.player;
-    {
-      const show = (node, pt) => {
-        const s = pt ? project(pt, camera) : null;
-        node.style.display = s && s.front ? 'block' : 'none';
-        if (s && s.front) node.style.transform = `translate(${s.x}px, ${s.y}px)`;
-      };
-      show(el.leadMark, p.alive && aim.lead && !aim.lock ? aim.lead.point : null);
-      show(el.lockMark, p.alive && aim.lock ? aim.lock.point : null);
-      if (markT > 0) { markT -= dt; el.hitMark.style.opacity = Math.max(0, Math.min(1, markT * 8)); }
+  // ── 부대 목록 (왼쪽): 누르면 고르거나 뺀다 ──
+  const chips = new Map();        // 부대 id → { b, name, fill }
+  function chipFor(u) {
+    let c = chips.get(u.id);
+    if (!c) {
+      const b = document.createElement('button');
+      b.className = 'chip';
+      b.innerHTML = '<b></b><i><u></u></i>';
+      b.addEventListener('pointerdown', (e) => { e.preventDefault(); if (handlers.onChip) handlers.onChip(u.id); });
+      el.chips.appendChild(b);
+      c = { b, name: b.querySelector('b'), fill: b.querySelector('u'), hp: -1 };
+      chips.set(u.id, c);
+      setText(c.name, unitName(u));
     }
-    if (pred && p.alive) {
-      const s = project(pred.point, camera);
-      el.reticle.style.opacity = s.front ? 1 : 0;
-      el.reticle.style.transform = `translate(${s.x}px, ${s.y}px)`;
-    } else {
-      el.reticle.style.opacity = 0.35;
-      el.reticle.style.transform = `translate(${innerWidth / 2}px, ${innerHeight / 2}px)`;
+    return c;
+  }
+
+  // ── 미니맵 (오른쪽 위): 위 = 북쪽, 전장 화면과 같은 방향 (오른쪽이 −x). 누르면 그곳을 본다 ──
+  const MW = el.mini.width, mk = (MW / 2 - 4) / world.half;
+  const MX = (x) => MW / 2 - x * mk, MZ = (z) => MW / 2 - z * mk;
+  const miniGo = (e) => {
+    e.preventDefault();
+    const r = el.mini.getBoundingClientRect();
+    const mx = (e.clientX - r.left) * MW / r.width, mz = (e.clientY - r.top) * MW / r.height;
+    if (handlers.onMini) handlers.onMini((MW / 2 - mx) / mk, (MW / 2 - mz) / mk);
+  };
+  let miniDown = false;
+  el.mini.addEventListener('pointerdown', (e) => { miniDown = true; el.mini.setPointerCapture(e.pointerId); miniGo(e); });
+  el.mini.addEventListener('pointermove', (e) => { if (miniDown) miniGo(e); });
+  for (const type of ['pointerup', 'pointercancel']) el.mini.addEventListener(type, () => { miniDown = false; });
+  // 바뀌지 않는 것(땅·길·숲·벽·바위)은 한 번만 그려 둔다
+  const miniBack = document.createElement('canvas'); miniBack.width = miniBack.height = MW;
+  {
+    const c = miniBack.getContext('2d'), snow = world.mission && world.mission.theme === 'snow';
+    c.fillStyle = snow ? '#aeb8c2' : '#a98a62'; c.fillRect(0, 0, MW, MW);
+    c.fillStyle = snow ? 'rgba(90,84,78,.6)' : 'rgba(70,60,52,.55)';
+    for (const [rx, rz, rw, rl, yaw = 0] of world.roads) { c.save(); c.translate(MX(rx), MZ(rz)); c.rotate(-yaw); c.fillRect(-rw * mk / 2, -rl * mk / 2, rw * mk, rl * mk); c.restore(); }
+    c.fillStyle = 'rgba(40,82,50,.75)';
+    for (const w of world.woods || []) { c.save(); c.translate(MX(w.x), MZ(w.z)); c.rotate(-w.yaw); c.fillRect(-w.hw * mk, -w.hl * mk, w.hw * mk * 2, w.hl * mk * 2); c.restore(); }
+    c.fillStyle = '#5d5044';
+    for (const w of world.walls) { c.save(); c.translate(MX(w.x), MZ(w.z)); c.rotate(-w.yaw); c.fillRect(-Math.max(1, w.hw * mk), -Math.max(1, w.hl * mk), Math.max(2, w.hw * mk * 2), Math.max(2, w.hl * mk * 2)); c.restore(); }
+    c.fillStyle = '#7d705f';
+    for (const r of world.rocks) { c.beginPath(); c.arc(MX(r.x), MZ(r.z), Math.max(1.5, r.r * mk), 0, 6.3); c.fill(); }
+  }
+  function drawMini(T) {
+    const c = mctx, M = world.mission;
+    c.drawImage(miniBack, 0, 0);
+    if (M.base) {
+      c.strokeStyle = M.capture > 0 ? '#8dff9a' : '#ff5a3c'; c.lineWidth = 3;
+      c.beginPath(); c.arc(MX(M.base.x), MZ(M.base.z), M.base.r * mk, 0, 6.3); c.stroke();
     }
-    const verdict = p.outOfRange ? 'out' : pred ? pred.verdict : 'neutral';
-    el.reticle.className = verdict + (p.reload > 0 ? ' loading' : '');
-    const rk = p.reload / p.cfg.reload;
-    el.ring.style.strokeDashoffset = RING * rk;
-    if (el.tFireRing) el.tFireRing.style.strokeDashoffset = TRING * rk;
-    el.range.textContent = aimDist != null ? `${Math.round(aimDist)} m` : '— m';
-    el.scope.classList.toggle('on', sight);
+    if (M.route) {
+      c.strokeStyle = 'rgba(255,90,60,.8)'; c.lineWidth = 2; c.setLineDash([6, 5]);
+      c.beginPath(); c.moveTo(MX(M.entry.x), MZ(M.entry.z));
+      for (const [x, z] of M.route) c.lineTo(MX(x), MZ(z));
+      c.stroke(); c.setLineDash([]);
+    }
+    for (const k of world.pickups) { c.fillStyle = '#3fbf5a'; c.fillRect(MX(k.x) - 3, MZ(k.z) - 3, 6, 6); }
+    for (const e of world.enemies) {
+      if (!e.alive || !(e.spot > 0)) continue;
+      c.fillStyle = '#ff3a22'; c.beginPath(); c.arc(MX(e.x), MZ(e.z), 4.5, 0, 6.3); c.fill();
+    }
+    for (const u of myUnits(world)) {
+      const sel = T.selected.has(u.id);
+      c.fillStyle = sel ? '#8dff9a' : '#2f9a45'; c.strokeStyle = '#06200c'; c.lineWidth = 1.5;
+      c.beginPath(); c.arc(MX(u.x), MZ(u.z), u.kind === 'player' ? 6 : 5, 0, 6.3); c.fill(); c.stroke();
+    }
+    // 지금 화면이 보는 범위
+    const cs = handlers.corners ? handlers.corners() : null;
+    if (cs) {
+      c.strokeStyle = 'rgba(255,255,255,.85)'; c.lineWidth = 2;
+      c.beginPath();
+      cs.forEach((g, i) => { if (i) c.lineTo(MX(g[0]), MZ(g[2])); else c.moveTo(MX(g[0]), MZ(g[2])); });
+      c.closePath(); c.stroke();
+    }
+  }
 
-    el.hpFill.style.width = `${(p.hp / p.maxHp) * 100}%`;
-    el.hpFill.classList.toggle('low', p.hp / p.maxHp < 0.3);
-    el.hpText.textContent = `${p.hp} / ${p.maxHp}`;
-    el.speed.textContent = `${Math.round(Math.abs(p.speed) * 3.6)} km/h`;
-    el.iconHull.setAttribute('transform', `rotate(${-(p.yaw - camYaw) * 180 / Math.PI})`);
-    el.iconTurret.setAttribute('transform', `rotate(${-(p.turretYaw - camYaw) * 180 / Math.PI})`);
+  // ── 전장 위 표시 (캔버스): 내 부대의 체력 막대 · 발견된 적 표시 · 고른 부대의 이동·공격 선 ──
+  let oW = 0, oH = 0, oS = 1;
+  function fitOverlay() {
+    const s = Math.min(window.devicePixelRatio || 1, 2), w = Math.round(innerWidth * s), h = Math.round(innerHeight * s);
+    if (w !== oW || h !== oH) { oW = el.over.width = w; oH = el.over.height = h; oS = s; }
+  }
+  function drawOverlay(camera, T) {
+    fitOverlay();
+    const c = octx;
+    c.setTransform(oS, 0, 0, oS, 0, 0);
+    c.clearRect(0, 0, innerWidth, innerHeight);
+    const units = myUnits(world);
+    // 명령 선: 고른 부대 → 갈 곳(초록) / 공격할 적(빨강)
+    c.lineWidth = 2; c.setLineDash([7, 6]);
+    for (const u of units) {
+      if (!T.selected.has(u.id) || !u.ai) continue;
+      let to = null, col = hex(LT.moveColor);
+      if (u.ai.order === 'move' && u.ai.dest) to = [u.ai.dest[0], 0.3, u.ai.dest[1]];
+      else if (u.ai.order === 'attack') { const e = world.enemies.find((x) => x.id === u.ai.atk && x.alive); if (e) { to = [e.x, 1.5, e.z]; col = hex(LT.attackColor); } }
+      if (!to) continue;
+      const a = project([u.x, 0.5, u.z], camera), b = project(to, camera);
+      if (!a.front || !b.front) continue;
+      c.strokeStyle = col; c.globalAlpha = 0.8;
+      c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke();
+      c.beginPath(); c.arc(b.x, b.y, 5, 0, 6.3); c.stroke();
+    }
+    c.setLineDash([]); c.globalAlpha = 1;
+    c.font = '700 11px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'bottom';
+    for (const u of units) {
+      const p = project([u.x, u.cfg.hull.y + u.cfg.hull.h + 2.2, u.z], camera);
+      if (!p.front) continue;
+      const w = u.kind === 'player' ? 44 : 36, k = Math.max(0, u.hp / u.maxHp), hid = u.cover && !(u.revealT > 0);
+      c.fillStyle = 'rgba(0,0,0,.6)'; c.fillRect(p.x - w / 2 - 1, p.y - 1, w + 2, 7);
+      c.fillStyle = k < 0.35 ? '#ff7a4a' : '#6dff8a'; c.fillRect(p.x - w / 2, p.y, w * k, 5);
+      c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,.75)'; c.fillStyle = hid ? hex(LT.hiddenColor) : '#eaffd8';
+      const label = unitName(u) + (hid ? ' · 숨음' : '');
+      c.strokeText(label, p.x, p.y - 2); c.fillText(label, p.x, p.y - 2);
+    }
+    // 발견된 적: 머리 위에 빨간 세모
+    c.fillStyle = hex(LT.attackColor); c.strokeStyle = 'rgba(0,0,0,.7)'; c.lineWidth = 1.5;
+    for (const e of world.enemies) {
+      if (!e.alive || !(e.spot > 0)) continue;
+      const p = project([e.x, e.cfg.hull.y + e.cfg.hull.h + 2.4, e.z], camera);
+      if (!p.front) continue;
+      c.beginPath(); c.moveTo(p.x - 7, p.y - 9); c.lineTo(p.x + 7, p.y - 9); c.lineTo(p.x, p.y + 1); c.closePath(); c.fill(); c.stroke();
+    }
+  }
 
-    el.ammoAP.classList.toggle('sel', p.ammo === 'AP');
-    el.ammoHE.classList.toggle('sel', p.ammo === 'HE');
-    el.heCount.textContent = p.heAmmo;
-    el.heat.style.width = `${p.mgHeat * 100}%`;
-    el.heat.classList.toggle('lock', p.mgLock > 0);
-    if (el.tAmmo) el.tAmmo.textContent = p.ammo === 'AP' ? '철갑탄' : `고폭 ${p.heAmmo}`;
-    if (el.tMgFill) { el.tMgFill.style.height = `${p.mgHeat * 100}%`; el.tMgFill.style.background = p.mgLock > 0 ? 'rgba(255,60,40,.6)' : ''; }
-
-    const st = world.stats;
-    el.shots.textContent = st.shots; el.hits.textContent = st.hits;
-    el.acc.textContent = st.shots ? `${Math.round(st.hits / st.shots * 100)}%` : '—';
-    el.ric.textContent = st.ricochets; el.kills.textContent = st.kills; el.dmg.textContent = st.damage;
-
-    // 미션 표시
+  let wasBattle = false;
+  // T = 조작 상태 (js/tactics.js): 고른 부대 · 드론을 보낼 곳을 고르는 중인가
+  function update(dt, camera, T) {
     const M = world.mission;
-    if (M) {
-      const battle = M.phase === 'battle';
-      const title = IS_TOUCH ? `미션 ${M.n}` : `미션 ${M.n} 「${M.def.name}」`;      // 폰은 자리가 좁아 짧게
-      setText(el.mode, battle ? `${title} · 적 ${enemiesLeft(world)} · 아군 ${alliesLeft(world)}/${world.allies.length}` : `${title} · 배치 중`);
-      el.scrap.textContent = `스크랩 ${world.scrap}`;
-      const live = battle && world.state === 'playing';
-      // 점령 게이지
-      const cap = live && (M.inBase || M.capture > 0) && !sight;
-      el.capBar.classList.toggle('show', cap);
-      document.body.classList.toggle('cap', cap);
-      if (cap) {
-        const c = Math.round(M.capture * 100);
-        el.capFill.style.width = `${c}%`;
-        el.capBar.classList.toggle('bad', M.inBase && M.contested);
-        setText(el.capText, M.inBase ? (M.contested ? '⚠ 기지 안에 적이 있습니다 — 점령 멈춤' : `⚑ 기지 점령 중 ${c}%`) : `점령 ${c}% — 기지 원 안으로 돌아가세요`);
-      }
-      // 기지 방향 표시
-      const bm = live && !M.inBase && !sight;
-      el.baseMark.style.display = bm ? 'block' : 'none';
-      if (bm) {
-        const b = M.base, s = project([b.x, CONFIG.look.mission.poleHeight + 3, b.z], camera);
-        let x, y;
-        if (s.front) { x = clamp(s.x, 70, innerWidth - 70); y = clamp(s.y, 96, innerHeight - 150); }
-        else { x = wrapAngle(Math.atan2(b.x - p.x, b.z - p.z) - camYaw) > 0 ? 70 : innerWidth - 70; y = innerHeight * 0.45; }
-        el.baseMark.style.transform = `translate(${x}px, ${y}px)`;
-        setText(el.baseDist, `적 기지 ${Math.round(Math.hypot(b.x - p.x, b.z - p.z))}m`);
-      }
-      // 지휘 · 드론 버튼
-      const adv = M.order === 'advance';
-      el.cOrder.classList.toggle('on', adv);
-      setText(el.cOrder.children[0], adv ? '▲' : '■');
-      setText(el.cOrder.children[1], adv ? '전진 중' : '자리 사수');
-      el.cFocus.classList.toggle('on', M.focus.id != null);
-      setText(el.cFocus.children[1], M.focus.id != null ? `집중 ${Math.ceil(M.focus.t)}초` : '집중 사격');
-      for (const [k, node] of [['recon', el.cRecon], ['strike', el.cStrike]]) {
-        const s = M.support[k];
-        node.style.display = s.max > 0 ? '' : 'none';
-        if (s.max <= 0) continue;
-        setText(node.querySelector('em'), `${s.charges}`);
-        node.classList.toggle('off', s.charges <= 0);
-        node.querySelector('i').style.height = `${s.charges > 0 ? s.cd / CONFIG.support[k].cooldown * 100 : 0}%`;
-      }
-    } else {
-      el.mode.textContent = 'M1 사격장';
-    }
-    // 보스 체력 막대
-    const boss = world.enemies.find((e) => e.alive && e.enemyType === 'boss');
-    el.bossBar.classList.toggle('show', !!boss && !sight);
-    document.body.classList.toggle('boss', !!boss);
-    if (boss) el.bossFill.style.width = `${boss.hp / boss.maxHp * 100}%`;
+    const battle = M.phase === 'battle';
+    if (battle !== wasBattle) { wasBattle = battle; document.body.classList.toggle('battle', battle); }
+    setText(el.mode, `미션 ${M.n} 「${M.def.name}」`);
+    setText(el.scrap, `스크랩 ${world.scrap}`);
 
-    // 떠오르는 글자
     for (let i = floaters.length - 1; i >= 0; i--) {
       const f = floaters[i];
       f.t += dt;
-      if (f.t > f.life) { f.d.remove(); floaters.splice(i, 1); continue; }
-      const s = project(f.pos, camera);
-      f.d.style.display = s.front ? 'block' : 'none';
-      f.d.style.left = `${s.x + f.dx * f.t}px`;
-      f.d.style.top = `${s.y - f.t * 50}px`;
-      f.d.style.opacity = Math.min(1, (f.life - f.t) * 3);
-    }
-
-    // 체력 막대 (표적 · 적 · 드론)
-    const live = new Set();
-    const showBar = (o, y, label, cls) => {
-      live.add(o.id);
-      const b = barFor(o, label, cls);
-      const d = Math.hypot(o.x - camera.position.x, o.z - camera.position.z);
-      const s = project([o.x, y, o.z], camera);
-      const show = s.front && d < 170 && o.alive && !sight;
-      b.wrap.style.display = show ? 'block' : 'none';
-      if (!show) return;
-      b.tb.style.left = `${s.x}px`; b.tb.style.top = `${s.y}px`;
-      b.lbl.style.left = `${s.x}px`; b.lbl.style.top = `${s.y - 3}px`;
-      b.fill.style.width = `${o.hp / o.maxHp * 100}%`;
-      if (b.hasLabel) b.lbl.style.display = d < 110 ? 'block' : 'none';
-    };
-    for (const t of world.targets) showBar(t, 3.6, t.label);
-    for (const e of world.enemies) if (e.alive) showBar(e, e.cfg.turret.y + 1.4);
-    for (const a of world.allies) if (a.alive) showBar(a, a.cfg.turret.y + 1.4, null, 'ally');
-    for (const d of world.drones) showBar(d, d.y + 1.0, null, d.team === 'player' ? 'ally' : '');
-    for (const [id, b] of barEls) if (!live.has(id)) { b.wrap.remove(); barEls.delete(id); }
-
-    // 피격 방향
-    for (let i = hitMarks.length - 1; i >= 0; i--) {
-      const h = hitMarks[i];
-      h.t += dt;
-      if (h.t > 1.2) { h.d.remove(); hitMarks.splice(i, 1); continue; }
-      h.d.style.transform = `rotate(${-(h.ang - camYaw) * 180 / Math.PI}deg)`;
-      h.d.style.opacity = 1 - h.t / 1.2;
-    }
-    flashA = Math.max(0, flashA - dt * 1.5);
-    el.dmgFlash.style.opacity = flashA;
-
-    if (shopOpen) {
-      shopRefreshT -= dt;
-      if (shopRefreshT <= 0) { shopRefreshT = 0.25; refreshShop(); }
-      if (shopMsgT > 0) { shopMsgT -= dt; if (shopMsgT <= 0) el.shopMsg.classList.remove('show'); }
+      if (f.t >= f.life) { f.d.remove(); floaters.splice(i, 1); continue; }
+      const p = project(f.pos, camera), k = f.t / f.life;
+      f.d.style.display = p.front ? '' : 'none';
+      f.d.style.left = `${p.x + f.dx * k}px`; f.d.style.top = `${p.y - 46 * k}px`;
+      f.d.style.opacity = String(1 - k * k);
     }
     if (toastT > 0) { toastT -= dt; if (toastT <= 0) el.toast.classList.remove('show'); }
     if (bannerT > 0) { bannerT -= dt; if (bannerT <= 0) el.banner.classList.remove('show'); }
-    drawRadar(camYaw);
+    if (hintT > 0) { hintT -= dt; if (hintT <= 0) el.hint.classList.remove('show'); }
+    if (shopMsgT > 0) { shopMsgT -= dt; if (shopMsgT <= 0) el.shopMsg.classList.remove('show'); }
+    if (shopOpen) { shopRefreshT -= dt; if (shopRefreshT <= 0) { shopRefreshT = 0.5; refreshShop(); } }
+    if (!battle) { octx.setTransform(1, 0, 0, 1, 0, 0); octx.clearRect(0, 0, el.over.width, el.over.height); return; }
+
+    // 목표 · 점령 게이지
+    const mine = myUnits(world).length;
+    if (M.kind === 'ambush') {
+      const killed = M.total - M.queue.length - world.enemies.filter((e) => e.alive).length - M.escaped;
+      setText(el.objective, `적 행렬 격파 ${killed} / ${M.total} · 놓침 ${M.escaped} / ${M.def.maxEscape} · 내 부대 ${mine}`);
+      el.capBar.classList.remove('show');
+    } else {
+      setText(el.objective, `남은 적 ${enemiesLeft(world)} · 내 부대 ${mine} · ⚑ 기지의 빨간 원 안으로 부대를 보내면 점령`);
+      const show = M.inBase || M.capture > 0;
+      el.capBar.classList.toggle('show', show);
+      document.body.classList.toggle('cap', show);
+      if (show) {
+        el.capBar.classList.toggle('bad', M.contested);
+        setText(el.capText, M.contested ? '기지 안에 적이 있습니다 — 먼저 격파하세요' : M.inBase ? `기지 점령 중 ${Math.round(M.capture * 100)}%` : `점령이 풀리는 중 ${Math.round(M.capture * 100)}%`);
+        el.capFill.style.width = `${M.capture * 100}%`;
+      }
+    }
+    // 명령 버튼
+    el.cAll.classList.toggle('on', T.allSelected());
+    for (const kind of ['recon', 'strike']) {
+      const s = M.support[kind], b = kind === 'recon' ? el.cRecon : el.cStrike;
+      b.style.display = s.max > 0 ? '' : 'none';
+      setText(b.querySelector('em'), String(s.charges));
+      b.classList.toggle('off', s.charges <= 0);
+      b.classList.toggle('on', T.mode === kind);
+      b.querySelector('i').style.height = `${s.cd > 0 ? Math.min(100, s.cd / CONFIG.support[kind].cooldown * 100) : 0}%`;
+    }
+    // 부대 목록
+    for (const u of [world.player, ...world.allies]) {
+      const c = chipFor(u), hp = u.alive ? Math.round(u.hp / u.maxHp * 100) : 0;
+      if (c.hp !== hp) { c.hp = hp; c.fill.style.width = `${hp}%`; c.b.classList.toggle('low', hp < 35); c.b.classList.toggle('dead', !u.alive); }
+      c.b.classList.toggle('sel', T.selected.has(u.id));
+      c.b.classList.toggle('hid', u.alive && u.cover && !(u.revealT > 0));
+    }
+    drawOverlay(camera, T);
+    drawMini(T);
   }
 
-  // 레이더: 위쪽 = 카메라가 보는 방향, 반경 150m
-  function drawRadar(camYaw) {
-    const c = rctx, W = 320, R = 150, sc = (W / 2 - 8) / R;
-    const p = world.player;
-    c.clearRect(0, 0, W, W);
-    c.save(); c.translate(W / 2, W / 2);
-    c.strokeStyle = 'rgba(243,234,215,.18)'; c.lineWidth = 2;
-    for (const r of [50, 100, 150]) { c.beginPath(); c.arc(0, 0, r * sc, 0, Math.PI * 2); c.stroke(); }
-    const cs = Math.cos(-camYaw), sn = Math.sin(-camYaw);
-    const toScreen = (x, z) => {
-      const dx = x - p.x, dz = z - p.z;
-      const rx = dx * cs + dz * sn, rz = -dx * sn + dz * cs;
-      return [-rx * sc, -rz * sc];
-    };
-    const inside = (x, y) => Math.hypot(x, y) <= R * sc;
-    c.fillStyle = 'rgba(255,240,200,.08)';
-    c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, R * sc, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55); c.fill();
-    c.fillStyle = 'rgba(160,150,135,.75)';
-    for (const w of world.walls) if (w.alive) { const [x, y] = toScreen(w.x, w.z); if (inside(x, y)) c.fillRect(x - 3, y - 3, 6, 6); }
-    for (const k of world.pickups) {
-      const [x, y] = toScreen(k.x, k.z); if (!inside(x, y)) continue;
-      c.fillStyle = k.type === 'repair' ? '#6dff8a' : '#ffd84a';
-      c.fillRect(x - 6, y - 6, 12, 12);
-    }
-    c.fillStyle = '#ffcf6a';
-    for (const k of world.scraps) {
-      const [x, y] = toScreen(k.x, k.z); if (!inside(x, y)) continue;
-      c.beginPath(); c.moveTo(x, y - 5); c.lineTo(x + 5, y); c.lineTo(x, y + 5); c.lineTo(x - 5, y); c.closePath(); c.fill();
-    }
-    const M = world.mission;
-    if (M) {
-      // 적 기지: 범위 안이면 원, 밖이면 가장자리에 방향 표시
-      const b = M.base, [bx, by] = toScreen(b.x, b.z), bd = Math.hypot(bx, by);
-      const col = M.capture > 0 ? '#8dff9a' : '#ff8a6a';
-      c.strokeStyle = col; c.fillStyle = col; c.lineWidth = 3;
-      if (bd <= R * sc) { c.beginPath(); c.arc(bx, by, b.r * sc, 0, Math.PI * 2); c.stroke(); c.fillRect(bx - 3, by - 9, 3, 18); c.fillRect(bx, by - 9, 9, 7); }
-      else {
-        const k = (R * sc - 6) / bd, ex = bx * k, ey = by * k, a = Math.atan2(by, bx);
-        c.save(); c.translate(ex, ey); c.rotate(a);
-        c.beginPath(); c.moveTo(6, 0); c.lineTo(-8, -8); c.lineTo(-8, 8); c.closePath(); c.fill();
-        c.restore();
-      }
-      // 아군 전차
-      for (const a of world.allies) {
-        const [x, y] = toScreen(a.x, a.z); if (!inside(x, y)) continue;
-        c.fillStyle = a.alive ? '#7dff8a' : 'rgba(120,130,110,.6)';
-        c.beginPath(); c.arc(x, y, a.alive ? 6 : 4, 0, Math.PI * 2); c.fill();
-      }
-    }
-    for (const t of [...world.targets, ...world.enemies]) {
-      const [x, y] = toScreen(t.x, t.z);
-      if (!inside(x, y)) continue;
-      if (M && t.alive && !(t.spot > 0)) continue;       // 미션: 발견된 적만 보인다
-      if (!t.alive) { c.fillStyle = 'rgba(120,110,100,.6)'; c.beginPath(); c.arc(x, y, 4, 0, Math.PI * 2); c.fill(); continue; }
-      if (t.enemyType === 'atgun') { c.fillStyle = t.ai && t.ai.warn > 0 ? '#ffffff' : '#ff9a3c'; c.fillRect(x - 6, y - 6, 12, 12); continue; }
-      c.fillStyle = '#ff5a4a';
-      if (t.enemyType === 'boss') {
-        c.beginPath(); c.arc(x, y, 12, 0, Math.PI * 2); c.fill();
-        c.strokeStyle = '#ffd0c0'; c.lineWidth = 3; c.beginPath(); c.arc(x, y, 16, 0, Math.PI * 2); c.stroke();
-        continue;
-      }
-      c.beginPath(); c.arc(x, y, t.enemyType === 'heavy' ? 8 : 6, 0, Math.PI * 2); c.fill();
-    }
-    for (const d of world.drones) {
-      const [x, y] = toScreen(d.x, d.z); if (!inside(x, y)) continue;
-      c.fillStyle = d.team === 'player' ? '#5ad0ff' : '#ff5a4a';
-      c.beginPath(); c.moveTo(x, y - 6); c.lineTo(x + 5, y + 4); c.lineTo(x - 5, y + 4); c.closePath(); c.fill();
-    }
-    c.rotate(-(p.yaw - camYaw));
-    c.fillStyle = '#c7d18f';
-    c.beginPath(); c.moveTo(0, -10); c.lineTo(7, 8); c.lineTo(-7, 8); c.closePath(); c.fill();
-    c.restore();
-  }
-
-  refreshTanks();
-  return { onEvent, update, toast, setShop, refreshShop };
+  return { onEvent, update, toast, banner, hint, setShop, refreshShop };
 }

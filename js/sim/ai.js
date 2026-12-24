@@ -28,14 +28,24 @@ export function newAi(world, x, z) {
     stuckT: 0, stuckRef: [x, z], reverseT: 0, reverseTurn: 1,
     avoidT: 0, avoidOff: 0, detourT: 0, detourOff: 0, relocate: null, warn: 0, aligned: false, token: false,
     target: null, post: null, hurtFrom: null,
+    order: null, dest: null, atk: null,        // 내 부대: 부대마다 내린 명령 ('move' | 'attack' | 'hold', 없으면 전체 명령)
+    route: null, wp: 0,                        // 적 행렬: 따라갈 길목 [[x, z], …] · 지금 향하는 길목
   };
 }
 
-// post: { x, z, yaw } 를 주면 그 자리를 지키는 적(미션), 없으면 목표를 쫓아오는 적
-export function spawnEnemy(world, type, x, z, yaw, post = null) {
+// 상대(target)가 보이는 거리: 숲에 숨어 포를 쏘지 않은 부대는 가까이 가야 보인다. 보병은 작아서 덜 보인다
+export function seeDist(target, sight) {
+  const W = CONFIG.woods, soft = !!target.cfg.soft;
+  if (target.cover && !(target.revealT > 0)) return Math.min(sight, soft ? W.softSight : W.sight);
+  return soft ? sight * W.openSoftMul : sight;
+}
+
+// post: { x, z, yaw } 를 주면 그 자리를 지키는 적(미션), route: [[x, z], …] 를 주면 길을 따라가는 행렬, 둘 다 없으면 목표를 쫓아오는 적
+export function spawnEnemy(world, type, x, z, yaw, post = null, route = null) {
   const t = makeTank('enemy', 'enemy', enemyCfg(type), x, z, yaw, { enemyType: type });
   t.ai = newAi(world, x, z);
   t.ai.post = post;
+  t.ai.route = route;
   if (type === 'boss') {
     // 보조 포탑 2개: rel = 차체 정면 기준 각도
     const S = CONFIG.boss.sub;
@@ -80,7 +90,7 @@ export function leadAim(e, p, lead, lastSeen) {
 }
 
 function fireAt(world, e, diff, tg) {
-  const err = diff.aimErr * DEG * (e.def.aimErrMul || 1) * (tg.kind === 'ally' ? CONFIG.allies.enemyAimMul : 1);
+  const err = diff.aimErr * DEG * (e.def.aimErrMul || 1) * (world.tactical ? CONFIG.tactics.enemyAimMul : tg.kind === 'ally' ? CONFIG.allies.enemyAimMul : 1);
   e.ammo = 'AP';
   fireShell(world, e, (world.rng() * 2 - 1) * err, (world.rng() * 2 - 1) * err * 0.3);
   if (e.enemyType === 'main') {
@@ -129,8 +139,8 @@ function updateSubs(world, e, dt, diff, dist, p) {
 function pickTarget(world, e, foes) {
   const sight = e.def.sight, cur = e.ai.target;
   const dOf = (t) => Math.hypot(t.x - e.x, t.z - e.z);
-  if (cur && cur.alive && dOf(cur) <= sight && hasLOS(world, e, cur)) return cur;
-  const near = foes.filter((t) => t !== cur && dOf(t) <= sight).sort((a, b) => dOf(a) - dOf(b));
+  if (cur && cur.alive && dOf(cur) <= seeDist(cur, sight) && hasLOS(world, e, cur)) return cur;
+  const near = foes.filter((t) => t !== cur && dOf(t) <= seeDist(t, sight)).sort((a, b) => dOf(a) - dOf(b));
   for (let i = 0; i < near.length && i < CONFIG.allies.losChecks; i++) if (hasLOS(world, e, near[i])) return near[i];
   return null;
 }
@@ -191,9 +201,10 @@ export function updateEnemies(world, dt) {
 
     // 이동
     if (e.cfg.maxSpeed > 0) {
-      const [fwd, turn] = ai.post ? guardMove(world, e, p, dist, dt) : decideMove(world, e, p, dist, dt);
+      const [fwd, turn] = ai.route ? convoyMove(world, e, p, dist, dt) : ai.post ? guardMove(world, e, p, dist, dt) : decideMove(world, e, p, dist, dt);
       moveTank(world, e, fwd, turn, dt);
     }
+    if (e.escaped) continue;
 
     // 발사
     const token = freeFire(e) || ai.token || p !== player;
@@ -209,6 +220,12 @@ export function updateEnemies(world, dt) {
       }
     } else if (canFire) fireAt(world, e, diff, p);
     if (e.subs) updateSubs(world, e, dt, diff, dist, p);
+  }
+
+  // 길 끝까지 빠져나간 행렬은 전장에서 사라진다
+  if (world.enemies.some((e) => e.escaped)) {
+    for (const e of world.enemies) if (e.escaped) emit(world, { type: 'removed', id: e.id });
+    world.enemies = world.enemies.filter((e) => !e.escaped);
   }
 
   // 잔해가 너무 많으면 오래된 것부터 치움
@@ -268,6 +285,25 @@ function guardMove(world, e, p, dist, dt) {
   }
   const r = driveToward(world, e, post.x, post.z, 0.8, G.postStop, dt);
   return r[0] === 0 && r[1] === 0 ? face(post.yaw) : r;
+}
+
+// ── 길을 따라가는 적 행렬 (매복 미션): 사거리 안에 보이는 상대가 있으면 멈춰서 싸우고, 아니면 길 끝까지 달린다 ──
+function convoyMove(world, e, p, dist, dt) {
+  const ai = e.ai, def = e.def, C = CONFIG.missions.convoy;
+  if (ai.reverseT > 0) { ai.reverseT -= dt; return [-1, ai.reverseTurn]; }
+  if (ai.los && dist <= def.range) return [0, clamp(wrapAngle(Math.atan2(p.x - e.x, p.z - e.z) - e.yaw) * 2.5, -1, 1)];
+  const wp = ai.route[ai.wp];
+  if (Math.hypot(wp[0] - e.x, wp[1] - e.z) <= C.reach) {
+    if (ai.wp >= ai.route.length - 1) {
+      e.escaped = true;
+      if (world.mission) world.mission.escaped++;
+      emit(world, { type: 'escaped', id: e.id, enemyType: e.enemyType, pos: [e.x, 1, e.z] });
+      return [0, 0];
+    }
+    ai.wp++;
+  }
+  const next = ai.route[ai.wp];
+  return driveToward(world, e, next[0], next[1], Math.min(1, C.speed / e.cfg.maxSpeed), 0, dt);
 }
 
 // ── 쫓아오는 적의 종류별 이동 결정: [전진, 회전] ──

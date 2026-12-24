@@ -6,11 +6,11 @@ import {
   makeTank, turretPivot, gunDir, muzzlePos, tankBoxes, castSegment, castRay, moveTank, aimTurretAt,
   fireShell, shellHit, applyDamage, damageDrone, damageStatic, emit,
 } from './core.js';
-import { rangeLayout, missionLayout, MISSION_COUNT, newId } from './map.js';
+import { rangeLayout, missionLayout, MISSION_COUNT, newId, inWoods } from './map.js';
 import { updateEnemies, updateDrones } from './ai.js';
 import { updatePickups, updateScraps } from './field.js';
 import { newUpgrades, newCommand, cleanLevels, playerCfg } from './shop.js';
-import { updateAllies } from './allies.js';
+import { updateAllies, makeCommandUnit } from './allies.js';
 import { initMission, updateMission } from './mission.js';
 
 export { turretPivot, gunDir, muzzlePos, tankBoxes, castSegment, castRay, fireShell, applyDamage, makeTank };
@@ -18,7 +18,8 @@ export { turretPivot, gunDir, muzzlePos, tankBoxes, castSegment, castRay, fireSh
 // mode: 'range' (사격장) | 'mission' (기지 탈환 미션, mission = 번호)
 // unlocked: 해금해 둔 탱크 키 배열, tank: 타고 시작할 탱크 (해금된 것만)
 // upgrades · cmd · scrap: 저장된 내 탱크 업그레이드 · 지휘 업그레이드 단계 · 스크랩, best: 이 미션에서 받은 가장 많은 별
-export function createWorld({ mode = 'range', mission = 1, seed = 7, unlocked = [], tank = 'medium', upgrades = null, cmd = null, scrap = 0, best = 0 } = {}) {
+// tactical: 전술 지휘(게임이 쓰는 방식) — 내 탱크(지휘 전차)도 명령으로 움직이고 스스로 싸운다. 끄면 입력(input)으로 직접 조종한다
+export function createWorld({ mode = 'range', mission = 1, seed = 7, unlocked = [], tank = 'medium', upgrades = null, cmd = null, scrap = 0, best = 0, tactical = false } = {}) {
   const isMission = mode === 'mission';
   const n = Math.max(1, Math.min(MISSION_COUNT, Math.floor(mission) || 1));
   const L = isMission ? missionLayout(n) : rangeLayout();
@@ -29,6 +30,7 @@ export function createWorld({ mode = 'range', mission = 1, seed = 7, unlocked = 
   const player = makeTank('player', 'player', playerCfg(tankKey, up), s.x, s.z, s.yaw);
   const world = {
     mode, half: L.half, time: 0, hitstop: 0, slowmo: 0, state: 'playing', rng: makeRng(seed), godMode: false,
+    tactical: isMission && !!tactical, woods: [],
     player, allies: [], targets: [], enemies: [], drones: [], pickups: [],
     walls: L.walls, rocks: L.rocks, crates: L.crates, roads: L.roads,
     shells: [], tracers: [], events: [],
@@ -51,6 +53,7 @@ export function createWorld({ mode = 'range', mission = 1, seed = 7, unlocked = 
     ];
   } else {
     initMission(world, n, L, best);
+    if (world.tactical) makeCommandUnit(world);
   }
   return world;
 }
@@ -85,6 +88,7 @@ export function stepWorld(world, input, dt) {
   input = input || {};
   if (world.mission && world.mission.phase === 'deploy') return;
   world.time += dt;
+  updateCover(world, dt);
   updatePlayer(world, input, dt);
   updateTargets(world, dt);
   updateAllies(world, dt);
@@ -97,6 +101,15 @@ export function stepWorld(world, input, dt) {
   updateMission(world, dt);
 }
 
+// 숲에 들어가 있나 · 포를 쏴서 드러난 시간
+function updateCover(world, dt) {
+  const woods = world.woods;
+  for (const t of [world.player, ...world.allies, ...world.enemies]) {
+    if (t.revealT > 0) t.revealT = Math.max(0, t.revealT - dt);
+    t.cover = woods.length > 0 && t.alive && inWoods(woods, t.x, t.z);
+  }
+}
+
 function updatePlayer(world, input, dt) {
   const p = world.player;
   if (!p.alive) {
@@ -106,6 +119,7 @@ function updatePlayer(world, input, dt) {
     p.speed = 0;
     return;
   }
+  if (world.tactical) return;              // 전술 지휘: 지휘 전차는 명령으로 움직인다 (allies.js)
   const playing = world.state === 'playing';
   moveTank(world, p, playing ? input.forward : 0, playing ? input.turn : 0, dt);
   if (input.aimPoint) aimTurretAt(p, input.aimPoint, dt);

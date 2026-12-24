@@ -287,3 +287,35 @@ export function makePickupMesh(type) {
   m.castShadow = true;
   return m;
 }
+
+// ── 보병 분대: 사람 여럿이 판정 상자(hull) 안에 선다. 체력이 줄면 한 명씩 사라진다 (render.js 가 men[i].visible 로) ──
+// 자리 [x, z] (분대 가운데 기준). 테스트에서도 쓴다
+export function squadSpots(cfg) {
+  const n = cfg.men || 4, r = Math.min(cfg.hull.w, cfg.hull.l) / 2 - 0.5, out = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + 0.6;
+    out.push([Math.sin(a) * r * (i % 2 ? 1 : 0.8), Math.cos(a) * r * (i % 2 ? 0.8 : 1)]);
+  }
+  return out;
+}
+export function makeSquadMesh(cfg, [body, dark]) {
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, flatShading: true });
+  const g = new THREE.Group(), men = [];
+  const top = cfg.hull.y + cfg.hull.h / 2, k = top / 1.7;      // 키를 판정 상자 높이에 맞춘다
+  const geo = merge([
+    { geo: B(0.42, 0.78 * k, 0.3), color: dark, pos: [0, 0.39 * k, 0] },                       // 다리
+    { geo: B(0.56, 0.62 * k, 0.34), color: body, pos: [0, 1.09 * k, 0] },                      // 몸
+    { geo: B(0.3, 0.28 * k, 0.3), color: dark, pos: [0, 1.54 * k, 0] },                        // 철모
+    { geo: B(0.09, 0.09, 1.0), color: STEEL, pos: [0.3, 1.2 * k, 0.3] },                       // 로켓 발사관
+  ]);
+  geo.userData.shared = false;
+  for (const [x, z] of squadSpots(cfg)) {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, 0, z); m.castShadow = true;
+    g.add(m); men.push(m);
+  }
+  const turret = new THREE.Group(), gunPivot = new THREE.Group(), barrel = new THREE.Group();
+  turret.position.set(0, cfg.turret.y, 0);
+  turret.add(gunPivot); gunPivot.add(barrel); g.add(turret);
+  return { group: g, turret, gunPivot, barrel, barrelZ: 0, turretY: cfg.turret.y, mat, dead: false, men, squad: true };
+}

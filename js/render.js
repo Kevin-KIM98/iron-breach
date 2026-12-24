@@ -3,13 +3,12 @@ import * as THREE from '../vendor/three/three.module.js';
 import { CONFIG } from './config.js';
 import { turretPivot, muzzlePos } from './sim/world.js';
 import { DEG, dirFromYawPitch, clamp } from './sim/math.js';
-import { makeVehicleMesh, addBossParts, makeDroneMesh, makePickupMesh } from './models.js';
+import { makeVehicleMesh, addBossParts, makeDroneMesh, makePickupMesh, makeSquadMesh } from './models.js';
 import { requestAllModels, onModelReady, makeModelVehicle, makeModelSubTurret, makeModelDrone, spinDroneRotors } from './modelassets.js';
 import { turretPose } from './pose.js';
-import { buildSky, buildGround, buildDunes, buildRocks, buildSkyline, buildWalls, buildDebris, applyTile } from './scenery.js';
+import { buildSky, buildGround, buildDunes, buildRocks, buildSkyline, buildWalls, buildDebris, buildWoods, lookFor, applyTile } from './scenery.js';
 
-const SKY = CONFIG.look.sky.horizon;      // 지평선·안개 색 (컨셉 그림의 따뜻한 오후 하늘)
-const SKY_COLOR = new THREE.Color(SKY);
+const SKY_COLOR = new THREE.Color(CONFIG.look.sky.horizon);      // 지평선·안개 색 (전장 모습에 따라 바뀐다)
 const IS_TOUCH = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 
 const MODEL_NAMES = CONFIG.look.models.names;
@@ -23,6 +22,8 @@ const PALETTE = {
   heavy: [0x6a747c, 0x4a5258],
   atgun: [0x6f6c58, 0x4d4b3c],
   boss: [0x5a3f3a, 0x3a2a28],
+  inf: [0x8d8f96, 0x55585e],
+  allyInf: [0x5f7340, 0x3c4a28],
 };
 
 export function createRenderer(canvas, world) {
@@ -33,33 +34,40 @@ export function createRenderer(canvas, world) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
 
+  // 전술 시점(위에서 내려다보며 지휘)인가 · 전장 모습(사막 / 설원)
+  const TAC = !!world.tactical, TC = CONFIG.tactics.camera, FX = CONFIG.look.fx;
+  const look = lookFor(world.mission ? world.mission.theme : 'desert');
+  const SKY = look.sky.horizon;
+  SKY_COLOR.setHex(SKY);
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(SKY);       // 하늘 그림을 그리기 전·못 그릴 때의 바탕색
-  scene.fog = new THREE.Fog(SKY, world.mode === 'mission' ? 90 : 110, world.mode === 'mission' ? 300 : 360);
+  scene.fog = TAC ? new THREE.Fog(SKY, look.fog[0], look.fog[1]) : new THREE.Fog(SKY, world.mode === 'mission' ? 90 : 110, world.mode === 'mission' ? 300 : 360);
 
-  const camera = new THREE.PerspectiveCamera(CONFIG.camera.fov, 1, 0.1, 900);
+  const camera = new THREE.PerspectiveCamera(TAC ? TC.fov : CONFIG.camera.fov, 1, TAC ? 2 : 0.1, 900);
 
-  scene.add(new THREE.HemisphereLight(0xffeccf, 0x8a6840, 1.1));
-  const sun = new THREE.DirectionalLight(0xffe8c4, 2.4);
+  scene.add(new THREE.HemisphereLight(look.hemi[0], look.hemi[1], look.hemi[2]));
+  const sun = new THREE.DirectionalLight(look.sunColor, look.sunPower);
   sun.castShadow = true;
-  const sm = IS_TOUCH ? 1024 : 2048;
+  const sm = TAC ? (IS_TOUCH ? 1536 : 2048) : IS_TOUCH ? 1024 : 2048;
   sun.shadow.mapSize.set(sm, sm);
-  const sc = sun.shadow.camera;
-  sc.left = -55; sc.right = 55; sc.top = 55; sc.bottom = -55; sc.near = 1; sc.far = 260;
+  const sc = sun.shadow.camera, sb = TAC ? 105 : 55;     // 전술 시점은 넓게 보므로 그림자 범위도 넓다
+  sc.left = -sb; sc.right = sb; sc.top = sb; sc.bottom = -sb; sc.near = 1; sc.far = 320;
   sun.shadow.bias = -0.0006;
-  sun.shadow.normalBias = 0.04;
+  sun.shadow.normalBias = TAC ? 0.12 : 0.04;
   scene.add(sun, sun.target);
-  const SUN_OFF = new THREE.Vector3(55, 95, -35);
+  const SUN_OFF = new THREE.Vector3(...look.sun);
+  const view = { x: world.player.x, z: world.player.z, dist: TC.dist };     // 전술 시점: 화면 가운데가 보는 땅 · 카메라 거리
 
   const aniso = Math.min(IS_TOUCH ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
   requestAllModels();        // 탱크·배경 모델을 배경에서 받기 시작 (받는 대로 바뀐다)
-  buildSky(scene, SUN_OFF);
-  buildGround(scene, aniso);
+  buildSky(scene, SUN_OFF, look.sky);
+  buildGround(scene, aniso, look);
   if (world.mode === 'range') buildRangeMarks(scene);
-  else buildRoads(scene, world.roads, aniso);
+  else buildRoads(scene, world.roads, aniso, look.road);
   buildSkyline(scene, world.half - CONFIG.world.mapHalf);
-  buildDunes(scene, world.half, aniso);
-  buildDebris(scene, world);
+  buildDunes(scene, world.half, aniso, look);
+  buildDebris(scene, world, look);
+  buildWoods(scene, world.woods, look, world.roads);
 
   const tmpO = new THREE.Object3D();
   const hideM = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -87,15 +95,17 @@ export function createRenderer(canvas, world) {
   function viewFor(t) {
     let v = views.get(t.id);
     if (!v) {
-      const key = t.kind === 'player' ? 'player' : t.kind === 'ally' ? 'ally' : t.kind === 'target' ? 'target' : t.enemyType;
+      const squad = !!t.cfg.soft;
+      const key = squad ? (t.team === 'player' ? 'allyInf' : 'inf') : t.kind === 'player' ? 'player' : t.kind === 'ally' ? 'ally' : t.kind === 'target' ? 'target' : t.enemyType;
       // 생김새: 내 탱크는 고른 차종, 아군·적은 빌려 쓰는 차체 종류 (표적은 중형)
       const style = t.kind === 'player' ? world.tankKey : t.kind === 'ally' ? t.adef.body : t.def ? t.def.body : 'medium';
       // 실사풍 모델이 준비됐으면 그것으로, 아니면 코드 조립 모델로 (준비되는 대로 바꿔 그린다)
       const model = MODEL_NAMES.includes(style) ? style : null;
-      v = (model && makeModelVehicle(model, t.cfg, key)) || makeVehicleMesh(t.cfg, PALETTE[key] || PALETTE.main, style);
+      v = squad ? makeSquadMesh(t.cfg, PALETTE[key]) : (model && makeModelVehicle(model, t.cfg, key)) || makeVehicleMesh(t.cfg, PALETTE[key] || PALETTE.main, style);
       if (model && !v.model) v.waiting = model;
       v.group.rotation.order = 'YXZ';          // 방향(Y)을 먼저 돌리고 그 위에서 앞뒤·좌우로 기울인다
       v.tilt = { x: 0, z: 0, vx: 0, vz: 0 };
+      v.odo = t.odo;
       scene.add(v.group);
       views.set(t.id, v);
       if (t.enemyType === 'atgun') {
@@ -133,8 +143,10 @@ export function createRenderer(canvas, world) {
 
   // ── 포탄 · 예광탄 ──
   const shellInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.09, 0.09, 1.8, 6).rotateX(Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: 0xffe3a0 }), CONFIG.shell.maxCount);
+    new THREE.MeshBasicMaterial({ color: TAC ? 0xffffff : 0xffe3a0, fog: !TAC }), CONFIG.shell.maxCount);
   shellInst.frustumCulled = false;
+  const cShellMine = new THREE.Color(FX.shell.mine), cShellEnemy = new THREE.Color(FX.shell.enemy);
+  if (TAC) shellInst.setColorAt(0, cShellMine);
   const tracerInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.05, 0.05, 3.2),
     new THREE.MeshBasicMaterial({ color: 0xffa64d }), CONFIG.perf.maxTracers);
   tracerInst.frustumCulled = false;
@@ -150,20 +162,20 @@ export function createRenderer(canvas, world) {
   beamInst.frustumCulled = false; beamInst.count = 0;
   scene.add(scrapInst, beamInst);
 
-  const fx = new Particles(scene, CONFIG.perf.maxParticles);
+  const fx = new Particles(scene, CONFIG.perf.maxParticles, look.fire === 'solid');
 
   // ── 미션 표시: 기지(고리·빛기둥·깃발) · 정찰 범위 · 집중 사격 표시 ──
   const LM = CONFIG.look.mission;
   const cEnemy = new THREE.Color(LM.enemyColor), cOwn = new THREE.Color(LM.ownColor);
   let base = null, recon = null, focusMark = null;
-  if (world.mission) {
+  const flat = (inner, outer, color, opacity) => {
+    const m = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 64).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3 }));
+    m.position.y = 0.06;
+    return m;
+  };
+  if (world.mission && world.mission.base) {
     const b = world.mission.base;
-    const flat = (inner, outer, color, opacity) => {
-      const m = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 64).rotateX(-Math.PI / 2),
-        new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3 }));
-      m.position.y = 0.06;
-      return m;
-    };
     const ring = flat(b.r - LM.ringWidth, b.r, LM.enemyColor, 0.85);
     ring.position.set(b.x, 0.06, b.z);
     // 점령 게이지: 가운데에서 바깥으로 차오르는 원판
@@ -180,7 +192,8 @@ export function createRenderer(canvas, world) {
     flag.position.set(b.x, LM.poleHeight - LM.flag[1] / 2 - 0.2, b.z);
     scene.add(ring, fill, beam, pole, flag);
     base = { ring, fill, beam, flag, col: new THREE.Color(), shown: -1 };
-
+  }
+  if (world.mission) {
     recon = flat(0.94, 1, LM.reconColor, LM.reconOpacity);        // 반지름 1 → 실제 반지름으로 늘린다
     recon.visible = false; scene.add(recon);
     focusMark = new THREE.Mesh(new THREE.ConeGeometry(LM.focusSize * 0.5, LM.focusSize, 4).rotateX(Math.PI),
@@ -188,6 +201,52 @@ export function createRenderer(canvas, world) {
     focusMark.visible = false; focusMark.renderOrder = 5; scene.add(focusMark);
   }
   let reconT = 0;
+
+  // ── 전술 시점 표시: 선택한 부대 밑의 고리 · 명령 표시(이동 = 초록 고리, 공격 = 빨간 고리가 오므라든다) ──
+  const LT = CONFIG.look.tactics;
+  const selGeo = new THREE.RingGeometry(1 - LT.selWidth, 1, 40).rotateX(-Math.PI / 2);
+  const selRings = [];
+  let selected = new Set();
+  for (let i = 0; i < CONFIG.missions.maxAllies + 1; i++) {
+    const m = new THREE.Mesh(selGeo, new THREE.MeshBasicMaterial({ color: LT.selColor, transparent: true, opacity: 0.9, depthWrite: false, depthTest: false, fog: false }));
+    m.visible = false; m.renderOrder = 4; scene.add(m); selRings.push(m);
+  }
+  const orderMarks = [];
+  for (let i = 0; i < 3; i++) {
+    const m = new THREE.Mesh(selGeo, new THREE.MeshBasicMaterial({ color: LT.moveColor, transparent: true, opacity: 0, depthWrite: false, depthTest: false, fog: false }));
+    m.visible = false; m.renderOrder = 4; scene.add(m); orderMarks.push({ m, t: 0 });
+  }
+  let orderIdx = 0;
+  function markOrder(kind, pos) {
+    const o = orderMarks[orderIdx]; orderIdx = (orderIdx + 1) % orderMarks.length;
+    o.t = LT.markTime; o.m.material.color.setHex(kind === 'attack' ? LT.attackColor : LT.moveColor);
+    o.m.position.set(pos[0], 0.3, pos[2]); o.m.visible = true;
+  }
+
+  // ── 땅에 남는 자국: 포탄이 떨어진 자리(흙) · 격파된 자리(그을음). 오래된 것부터 덮어쓴다 ──
+  const decalTex = (() => {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+    const cx = cv.getContext('2d'), g = cx.createRadialGradient(32, 32, 2, 32, 32, 32);
+    g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.4, 'rgba(255,255,255,.75)'); g.addColorStop(0.75, 'rgba(255,255,255,.25)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    cx.fillStyle = g; cx.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(cv);
+  })();
+  const decals = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ map: decalTex, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }), FX.decals);
+  decals.frustumCulled = false;
+  for (let i = 0; i < FX.decals; i++) { decals.setMatrixAt(i, hideM); decals.setColorAt(i, SKY_COLOR); }
+  scene.add(decals);
+  let decalIdx = 0;
+  const cDecal = new THREE.Color();
+  function decal(x, z, size, hex) {
+    tmpO.position.set(x, 0.045 + decalIdx * 0.0004, z); tmpO.rotation.set(0, Math.random() * 6.28, 0); tmpO.scale.set(size, 1, size * (0.8 + Math.random() * 0.4));
+    tmpO.updateMatrix(); decals.setMatrixAt(decalIdx, tmpO.matrix); decals.setColorAt(decalIdx, cDecal.setHex(hex));
+    decals.instanceMatrix.needsUpdate = true; decals.instanceColor.needsUpdate = true;
+    decalIdx = (decalIdx + 1) % FX.decals;
+    tmpO.rotation.set(0, 0, 0);
+  }
+  // ── 격파 연출: 위로 뿜는 불기둥(잠깐) · 잔해에서 오래 피어오르는 검은 연기 기둥 ──
+  const jets = [], columns = [];
 
   // ── 폭발 충격파 고리 (땅 위로 퍼지며 사라진다) ──
   const SW = CONFIG.feel.shockwave;
@@ -208,20 +267,28 @@ export function createRenderer(canvas, world) {
 
   // ── 무한궤도 자국 ──
   const marks = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.6, 0.55).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: 0x4a3a26, transparent: true, opacity: 0.32, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
+    new THREE.MeshBasicMaterial({ color: look.track[0], transparent: true, opacity: look.track[1], depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
     CONFIG.perf.trackMarks);
   marks.frustumCulled = false;
   for (let i = 0; i < CONFIG.perf.trackMarks; i++) marks.setMatrixAt(i, hideM);
   scene.add(marks);
   let markIdx = 0, lastMarkOdo = 0;
 
-  // ── 포구 화염 ──
-  const flashLight = new THREE.PointLight(0xffb060, 0, 30, 2);
-  const flash = new THREE.Mesh(new THREE.SphereGeometry(0.6, 10, 8),
-    new THREE.MeshBasicMaterial({ color: 0xffc070, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-  flash.visible = false;
-  scene.add(flashLight, flash);
-  let flashT = 0;
+  // ── 포구 화염 (여러 대가 같이 쏴도 보이게 몇 개를 돌려 쓴다. 빛은 하나) ──
+  const flashLight = new THREE.PointLight(0xffb060, 0, TAC ? 60 : 30, 2);
+  const flashGeo = new THREE.SphereGeometry(0.6, 10, 8);
+  const flashes = [];
+  for (let i = 0; i < FX.flashes; i++) {
+    const m = new THREE.Mesh(flashGeo, new THREE.MeshBasicMaterial({ color: 0xffc070, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+    m.visible = false; scene.add(m); flashes.push({ m, t: 0, big: 1 });
+  }
+  scene.add(flashLight);
+  let flashIdx = 0, lightT = 0;
+  function muzzleFlash(pos, big, power) {
+    const f = flashes[flashIdx]; flashIdx = (flashIdx + 1) % flashes.length;
+    f.m.position.set(pos[0], pos[1], pos[2]); f.m.visible = true; f.t = 0.09; f.big = big;
+    flashLight.position.set(pos[0], pos[1] + (TAC ? 2 : 0), pos[2]); flashLight.intensity = power; lightT = 0.09;
+  }
 
   let shake = 0, shakeAmp = 0;
   const shakeOff = new THREE.Vector3();
@@ -233,6 +300,30 @@ export function createRenderer(canvas, world) {
   }
   resize();
   window.addEventListener('resize', resize);
+
+  // ── 카메라: 전술 시점 — 남쪽 하늘에서 북쪽을 비스듬히 내려다본다 (화면 위 = 적진, 화면 오른쪽 = −x) ──
+  function updateTactical(cam) {
+    view.x = cam.x; view.z = cam.z; view.dist = cam.dist;
+    const pit = TC.pitch * DEG;
+    camera.position.set(cam.x, Math.sin(pit) * cam.dist, cam.z - Math.cos(pit) * cam.dist);
+    camera.lookAt(cam.x, 0, cam.z);
+    if (shake > 0) {
+      shakeOff.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(shakeAmp * (shake / CONFIG.feel.shakeDuration) * cam.dist / 14);
+      camera.position.add(shakeOff);
+    }
+    camera.updateMatrixWorld();
+  }
+  // 화면의 한 점(px) 아래의 땅 [x, 0, z] (하늘을 눌렀으면 null)
+  const ndc = new THREE.Vector3(), rayDir = new THREE.Vector3();
+  function groundAt(cx, cy) {
+    const r = canvas.getBoundingClientRect();
+    ndc.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1, 0.5).unproject(camera);
+    rayDir.copy(ndc).sub(camera.position).normalize();
+    if (rayDir.y > -0.02) return null;
+    const k = -camera.position.y / rayDir.y;
+    return [camera.position.x + rayDir.x * k, 0, camera.position.z + rayDir.z * k];
+  }
+  function setSelection(ids) { selected = new Set(ids); }
 
   // ── 카메라: 3인칭 추적 / 조준경(1인칭) ──
   function updateCamera(p, aimYaw, aimPitch, dist, sight, castBack) {
@@ -280,11 +371,19 @@ export function createRenderer(canvas, world) {
   // ── 이벤트 → 연출 ──
   function onEvent(ev) {
     const p = world.player;
-    const near = ev.pos ? Math.hypot(ev.pos[0] - p.x, ev.pos[2] - p.z) : 0;
+    // 전술 시점에서는 화면 가운데에서 얼마나 먼가로 흔들림을 정한다
+    const near = ev.pos ? (TAC ? Math.hypot(ev.pos[0] - view.x, ev.pos[2] - view.z) * 30 / view.dist : Math.hypot(ev.pos[0] - p.x, ev.pos[2] - p.z)) : 0;
     switch (ev.type) {
       case 'fire': {
-        flash.position.set(...ev.pos); flash.visible = true; flashT = 0.08;
-        flashLight.position.set(...ev.pos); flashLight.intensity = ev.player ? 60 : 30;
+        if (TAC) {
+          // 멀리서 보므로 화염은 크게, 입자는 적게 (여러 대가 같이 쏜다)
+          muzzleFlash(ev.pos, 2.4, 260);
+          rock(ev.id, ev.dir[0], ev.dir[2], CONFIG.feel.hullKick * (ev.sub != null ? 0.3 : 1));
+          for (let i = 0; i < 4; i++) fx.spawnFire(ev.pos, ev.dir, 8 + Math.random() * 10, 0.5, 0.45);
+          for (let i = 0; i < 3; i++) fx.spawnSmoke(ev.pos, [ev.dir[0] * 5, 1, ev.dir[2] * 5], 1.5, 2.0, look.dust);
+          break;
+        }
+        muzzleFlash(ev.pos, 1, ev.player ? 60 : 30);
         if (ev.player) kick(CONFIG.feel.shakeFire);
         rock(ev.id, ev.dir[0], ev.dir[2], CONFIG.feel.hullKick * (ev.sub != null ? 0.3 : 1));
         for (let i = 0; i < (ev.player ? 10 : 6); i++) fx.spawnFire(ev.pos, ev.dir, 6 + Math.random() * 10, 0.18, 0.5);
@@ -311,7 +410,15 @@ export function createRenderer(canvas, world) {
         for (let i = 0; i < 16; i++) fx.spawnSpark(ev.pos, 20, 0xfff2b0);
         break;
       case 'impact': {
-        const col = ev.kind === 'ground' ? 0xc4a77a : ev.kind === 'wall' ? 0xb09474 : ev.kind === 'crate' ? 0x8a5f35 : 0x857563;
+        if (TAC && ev.kind === 'ground') {
+          // 빗나간 포탄: 눈·흙이 높이 솟고 땅에 자국이 남는다
+          const B = FX.burst;
+          for (let i = 0; i < B.debris; i++) fx.spawnDebris(ev.pos, B.height, i % 3 ? look.dust : look.dirt);
+          for (let i = 0; i < B.plume; i++) fx.spawnSmoke([ev.pos[0], 0.6 + i * 0.5, ev.pos[2]], [0, 2.5 + i * 1.2, 0], B.size, 2.2, i % 2 ? look.dust : look.dirt);
+          decal(ev.pos[0], ev.pos[2], FX.crater * (0.7 + Math.random() * 0.6), look.dirt);
+          break;
+        }
+        const col = ev.kind === 'ground' ? look.dust : ev.kind === 'wall' ? 0xb09474 : ev.kind === 'crate' ? 0x8a5f35 : 0x857563;
         for (let i = 0; i < 12; i++) fx.spawnDebris(ev.pos, 7, col);
         for (let i = 0; i < 7; i++) fx.spawnSmoke(ev.pos, [0, 2.5, 0], 1.2, 2.4, col);
         for (let i = 0; i < 5; i++) fx.spawnSpark(ev.pos, 8);
@@ -324,6 +431,30 @@ export function createRenderer(canvas, world) {
         for (let i = 0; i < 12; i++) fx.spawnSmoke(ev.pos, [0, 4, 0], 1.8, 3.2, 0x4d4640);
         break;
       case 'destroyed':
+        if (ev.soft) {
+          // 보병 분대: 흙먼지만 (불덩이·잔해 없음)
+          for (let i = 0; i < 6; i++) fx.spawnSmoke(ev.pos, [0, 1.5, 0], 1.4, 1.8, look.dust);
+          break;
+        }
+        if (TAC) {
+          // 큰 불덩이가 솟고(버섯 모양), 불기둥이 잠깐 뿜고, 검은 연기 기둥이 오래 남는다
+          const F = FX.fireball, x = ev.pos[0], z = ev.pos[2];
+          if (near < 45) kick(0.5);
+          shockwave(ev.pos, SW.killRadius);
+          muzzleFlash([x, 2.5, z], 6, 900);
+          for (let i = 0; i < F.count; i++) {
+            const up = i < F.count / 2;        // 절반은 옆으로 퍼지고 절반은 위로 솟는다
+            fx.fire.spawn([x + rs(1.2), 1 + Math.random() * 1.5, z + rs(1.2)], up ? [rs(2), F.rise * (0.7 + Math.random() * 0.8), rs(2)] : [rs(7), 1 + Math.random() * 2, rs(7)],
+              F.size * (0.7 + Math.random() * 0.7), F.life * (0.6 + Math.random() * 0.6), i % 3 ? 0xff8a2c : 0xffc46a, { drag: 1.6, grav: -1.5, grow: 1.5 });
+          }
+          for (let i = 0; i < 14; i++) fx.spawnDebris(ev.pos, 16, i % 2 ? 0x2a2622 : look.dirt);
+          for (let i = 0; i < 6; i++) fx.smoke.spawn([x + rs(1.5), 2 + i * 1.2, z + rs(1.5)], [rs(1.5), 5 + Math.random() * 3, rs(1.5)], 4.5 + Math.random() * 2, 3 + Math.random() * 1.5, 0x161413, { drag: 0.6, grav: 0, grow: 1.6, fade: 0.2, dense: 0.9 });
+          jets.push({ x, z, t: FX.jet.time, acc: 0 });
+          columns.push({ id: ev.id, x, z, t: FX.column.time, acc: 0 });
+          if (columns.length > FX.column.max) columns.shift();
+          decal(x, z, FX.wreckScorch, 0x1a1715);
+          break;
+        }
         if (ev.byPlayer && ev.id !== p.id) kick(CONFIG.feel.shakeKill);
         else if (near < 40) kick(0.25);
         shockwave(ev.pos, SW.killRadius);
@@ -336,7 +467,8 @@ export function createRenderer(canvas, world) {
         }
         break;
       case 'droneDown': case 'droneBoom':
-        for (let i = 0; i < (ev.type === 'droneBoom' ? 30 : 14); i++) fx.spawnFire(ev.pos, null, 8, 0.4, 1.0);
+        if (TAC && ev.type === 'droneBoom') { muzzleFlash(ev.pos, 3.5, 500); decal(ev.pos[0], ev.pos[2], FX.crater * 1.4, 0x2a2420); shockwave(ev.pos, SW.radius); }
+        for (let i = 0; i < (ev.type === 'droneBoom' ? 30 : 14); i++) fx.spawnFire(ev.pos, null, 8, TAC ? 0.9 : 0.4, 1.0);
         for (let i = 0; i < 8; i++) fx.spawnDebris(ev.pos, 9, 0x2d2d2d);
         if (ev.type === 'droneBoom' && near < 20) kick(0.5);
         break;
@@ -355,7 +487,8 @@ export function createRenderer(canvas, world) {
         if (recon) { recon.position.set(ev.pos[0], 0.07, ev.pos[2]); recon.scale.setScalar(ev.radius); recon.visible = true; reconT = ev.time; }
         break;
       case 'reconOff': if (recon) { recon.visible = false; reconT = 0; } break;
-      case 'support': shockwave(ev.pos, SW.radius); break;
+      case 'support': shockwave(ev.pos, SW.radius); if (TAC) markOrder('move', ev.pos); break;
+      case 'unitOrder': if (ev.pos) markOrder(ev.kind, ev.pos); break;
       case 'captured':
         for (let i = 0; i < 30; i++) fx.spawnSpark([ev.pos[0] + rs(6), 1 + Math.random() * 6, ev.pos[2] + rs(6)], 9, 0x8dff9a);
         break;
@@ -382,11 +515,27 @@ export function createRenderer(canvas, world) {
   function sync(dt) {
     const p = world.player;
     seen.clear();
+    let ringN = 0;
     for (const t of [world.player, ...world.allies, ...world.targets, ...world.enemies]) {
       seen.add(t.id);
       const v = viewFor(t);
       v.group.position.set(t.x, 0, t.z);
       v.group.rotation.y = t.yaw;
+      // 전술 시점: 적은 발견됐을 때만 보인다 (잔해는 늘 보인다)
+      if (TAC) v.group.visible = t.team !== 'enemy' || !t.alive || t.spot > 0;
+      if (TAC && t.alive && selected.has(t.id) && ringN < selRings.length) {
+        const r = selRings[ringN++];
+        r.position.set(t.x, 0.25, t.z); r.scale.setScalar(Math.max(t.cfg.hull.w, t.cfg.hull.l) * 0.62 + 0.8); r.visible = true;
+        r.material.color.setHex(t.cover && !(t.revealT > 0) ? LT.hiddenColor : LT.selColor);      // 숲에 숨어 있으면 파란 고리
+      }
+      if (v.squad) {
+        // 보병 분대: 체력만큼 사람이 남는다. 쏘는 쪽을 바라본다
+        const left = t.alive ? Math.max(1, Math.ceil(clamp(t.hp / t.maxHp, 0, 1) * v.men.length)) : 0;
+        v.men.forEach((m, i) => { m.visible = i < left; m.rotation.y = t.turretYaw - t.yaw; });
+        v.dead = !t.alive;
+        continue;
+      }
+      if (TAC && t.alive && t.cfg.maxSpeed > 0 && v.group.visible) trackMarks(t, v);
       {
         // 스프링: 기울기가 0으로 돌아오며 잦아든다
         const F = CONFIG.feel, tl = v.tilt, h = Math.min(dt, 0.033);
@@ -421,7 +570,7 @@ export function createRenderer(canvas, world) {
       v.turret.position.y = v.turretY + pose.y;
       v.turret.rotation.x = pose.rx;
       v.turret.rotation.z = pose.rz;
-      if (dead) {
+      if (dead && !TAC) {
         const age = t.wreckAge ?? 0;
         if (age < 8 || t.kind === 'target') {
           if (Math.random() < dt * 10) fx.spawnSmoke([t.x, 2, t.z], [(Math.random() - 0.5), 3, (Math.random() - 0.5)], 2.2, 3.5, 0x2e2a27);
@@ -429,7 +578,7 @@ export function createRenderer(canvas, world) {
         }
       }
       if (v.laser) {
-        const warn = t.alive && t.ai && t.ai.warn > 0;
+        const warn = t.alive && t.ai && t.ai.warn > 0 && v.group.visible;
         v.laser.visible = warn;
         if (warn) {
           const m = muzzlePos(t);
@@ -445,6 +594,34 @@ export function createRenderer(canvas, world) {
     }
     for (const [id, v] of views) {
       if (!seen.has(id)) dropView(id);
+    }
+    for (let i = ringN; i < selRings.length; i++) selRings[i].visible = false;
+    for (const o of orderMarks) {
+      if (o.t <= 0) continue;
+      o.t -= dt;
+      const k = Math.max(0, o.t / LT.markTime);
+      o.m.scale.setScalar(2 + k * 5); o.m.material.opacity = Math.min(1, k * 2);
+      if (o.t <= 0) o.m.visible = false;
+    }
+    // 불기둥 · 연기 기둥
+    for (let i = jets.length - 1; i >= 0; i--) {
+      const j = jets[i], J = FX.jet;
+      j.t -= dt; j.acc += dt * J.rate * Math.min(1, j.t / J.time + 0.3);
+      while (j.acc >= 1) {
+        j.acc -= 1;
+        fx.fire.spawn([j.x + rs(0.5), 2.2, j.z + rs(0.5)], [rs(1.5), J.speed * (0.6 + Math.random() * 0.6), rs(1.5)], J.size * (0.7 + Math.random() * 0.6), 0.5 + Math.random() * 0.3, Math.random() < 0.5 ? 0xffb347 : 0xff7a22, { drag: 2.2, grav: 0, grow: 1.2 });
+      }
+      if (j.t <= 0) jets.splice(i, 1);
+    }
+    for (let i = columns.length - 1; i >= 0; i--) {
+      const c = columns[i], C = FX.column;
+      c.t -= dt; c.acc += dt * C.rate * Math.min(1, c.t / 8);          // 꺼져 갈수록 연기가 줄어든다
+      while (c.acc >= 1) {
+        c.acc -= 1;
+        fx.smoke.spawn([c.x + rs(0.8), 2.4, c.z + rs(0.8)], [C.wind[0] + rs(0.5), C.rise * (0.8 + Math.random() * 0.4), C.wind[1] + rs(0.5)], C.size * (0.7 + Math.random() * 0.6), C.life * (0.8 + Math.random() * 0.4), 0x121110, { drag: 0.25, grav: 0, grow: 2.2, fade: 0.25, dense: 0.95 });
+        if (c.t > C.time * 0.5 && Math.random() < 0.6) fx.spawnFire([c.x + rs(1), 1.8, c.z + rs(1)], [0, 1, 0], 3, 1.0, 0.7);
+      }
+      if (c.t <= 0) columns.splice(i, 1);
     }
 
     // 드론
@@ -496,9 +673,11 @@ export function createRenderer(canvas, world) {
     // 벽 손상 색 (체력이 바뀐 벽만)
     for (const w of world.walls) if (w.alive && w.hp !== w.maxHp) walls.tint(w.id, w.hp, 0.55 + 0.45 * (w.hp / w.maxHp));
 
-    // 무한궤도 자국 (플레이어)
-    if (p.odo - lastMarkOdo > 2) lastMarkOdo = p.odo - 2;
-    let placed = false;
+    // 무한궤도 자국 (직접 조종할 때: 내 탱크만. 전술 시점에서는 위의 trackMarks 가 보이는 전차 모두에 남긴다)
+    if (TAC) lastMarkOdo = p.odo;
+    else if (p.odo - lastMarkOdo > 2) lastMarkOdo = p.odo - 2;
+    let placed = marksDirty;
+    marksDirty = false;
     while (p.odo - lastMarkOdo > 0.5) {
       lastMarkOdo += 0.5;
       const back = (p.odo - lastMarkOdo) * Math.sign(p.speed || 1);
@@ -519,12 +698,14 @@ export function createRenderer(canvas, world) {
     // 포탄 · 예광탄
     let n = 0;
     for (const s of world.shells) {
-      tmpO.scale.set(1, 1, s.owner === p.id ? CONFIG.feel.shellTrail : 1);     // 내 포탄은 길게 (어디로 가는지 보이게)
+      if (TAC) { tmpO.scale.set(FX.shell.width, FX.shell.width, FX.shell.len); shellInst.setColorAt(n, s.team === 'player' ? cShellMine : cShellEnemy); }   // 멀리서도 보이는 굵은 궤적, 편에 따라 색
+      else tmpO.scale.set(1, 1, s.owner === p.id ? CONFIG.feel.shellTrail : 1);     // 내 포탄은 길게 (어디로 가는지 보이게)
       tmpO.position.set(...s.pos);
       tmpO.lookAt(s.pos[0] + s.vel[0], s.pos[1] + s.vel[1], s.pos[2] + s.vel[2]);
       tmpO.updateMatrix(); shellInst.setMatrixAt(n++, tmpO.matrix);
     }
     shellInst.count = n; shellInst.instanceMatrix.needsUpdate = true;
+    if (TAC && shellInst.instanceColor) shellInst.instanceColor.needsUpdate = true;
     n = 0;
     tmpO.scale.set(1, 1, 1);
     for (const tr of world.tracers) {
@@ -534,14 +715,15 @@ export function createRenderer(canvas, world) {
     }
     tracerInst.count = n; tracerInst.instanceMatrix.needsUpdate = true;
 
-    if (flashT > 0) {
-      flashT -= dt;
-      const k = Math.max(0, flashT / 0.08);
-      flash.scale.setScalar(0.6 + (1 - k) * 1.8);
-      flash.material.opacity = k;
-      flashLight.intensity *= k;
-      if (flashT <= 0) { flash.visible = false; flashLight.intensity = 0; }
+    for (const f of flashes) {
+      if (f.t <= 0) continue;
+      f.t -= dt;
+      const k = Math.max(0, f.t / 0.09);
+      f.m.scale.setScalar((0.6 + (1 - k) * 1.8) * f.big);
+      f.m.material.opacity = k;
+      if (f.t <= 0) f.m.visible = false;
     }
+    if (lightT > 0) { lightT -= dt; flashLight.intensity *= Math.max(0, lightT / 0.09); if (lightT <= 0) flashLight.intensity = 0; }
     if (shake > 0) shake = Math.max(0, shake - dt);
 
     // 충격파 고리
@@ -565,6 +747,9 @@ export function createRenderer(canvas, world) {
       }
       base.ring.material.opacity = M.contested && M.inBase ? 0.45 + 0.4 * Math.abs(Math.sin(performance.now() / 150)) : 0.85;
       base.flag.rotation.y = Math.sin(performance.now() / 700) * 0.25;
+    }
+    if (recon) {
+      const M = world.mission;
       if (reconT > 0) { reconT -= dt; recon.material.opacity = LM.reconOpacity * (0.6 + 0.4 * Math.abs(Math.sin(performance.now() / 300))); if (reconT <= 0) recon.visible = false; }
       const f = M.focus.id != null ? world.enemies.find((e) => e.id === M.focus.id && e.alive) : null;
       focusMark.visible = !!f;
@@ -572,8 +757,28 @@ export function createRenderer(canvas, world) {
     }
 
     fx.update(dt, camera);
-    sun.target.position.set(p.x, 0, p.z);
-    sun.position.set(p.x + SUN_OFF.x, SUN_OFF.y, p.z + SUN_OFF.z);
+    const sx = TAC ? view.x : p.x, sz = TAC ? view.z + view.dist * 0.12 : p.z;      // 그림자는 보고 있는 곳을 따라간다
+    sun.target.position.set(sx, 0, sz);
+    sun.position.set(sx + SUN_OFF.x, SUN_OFF.y, sz + SUN_OFF.z);
+  }
+  // 무한궤도 자국: 움직인 만큼 뒤에 남긴다
+  let marksDirty = false;
+  function trackMarks(t, v) {
+    if (t.odo - v.odo > 3) v.odo = t.odo - 3;
+    const hw = t.cfg.hull.w / 2 - 0.3;
+    while (t.odo - v.odo > 0.75) {
+      v.odo += 0.75;
+      const back = (t.odo - v.odo) * Math.sign(t.speed || 1);
+      const cx = t.x - Math.sin(t.yaw) * back, cz = t.z - Math.cos(t.yaw) * back;
+      for (const side of [-1, 1]) {
+        tmpO.position.set(cx + Math.cos(t.yaw) * hw * side, 0.02, cz - Math.sin(t.yaw) * hw * side);
+        tmpO.rotation.set(0, t.yaw, 0); tmpO.scale.set(1, 1, 1.5);
+        tmpO.updateMatrix(); marks.setMatrixAt(markIdx, tmpO.matrix);
+        markIdx = (markIdx + 1) % CONFIG.perf.trackMarks;
+      }
+      marksDirty = true;
+    }
+    tmpO.rotation.set(0, 0, 0);
   }
 
   function render() { renderer.render(scene, camera); }
@@ -583,7 +788,7 @@ export function createRenderer(canvas, world) {
     if (v) v.group.visible = !on;
   }
 
-  return { renderer, scene, camera, updateCamera, onEvent, sync, render, setSightMode, resize, fx };
+  return { renderer, scene, camera, updateCamera, updateTactical, groundAt, setSelection, markOrder, onEvent, sync, render, setSightMode, resize, fx, look, view };
 }
 
 function joinGeos(list) {
@@ -606,8 +811,7 @@ function flatRect(x, y, z, w, l, yaw = 0, tile = 0) {
   return g;
 }
 
-function buildRoads(scene, roads, aniso) {
-  const Rd = CONFIG.look.road;
+function buildRoads(scene, roads, aniso, Rd = CONFIG.look.road) {
   const mat = new THREE.MeshStandardMaterial({ color: Rd.color, roughness: 1, polygonOffset: true, polygonOffsetFactor: -1 });
   applyTile(mat, Rd.url, 1, aniso);
   const road = new THREE.Mesh(joinGeos(roads.map(([x, z, w, l, yaw]) => flatRect(x, 0.015, z, w, l, yaw, Rd.tile))), mat);
@@ -670,13 +874,25 @@ function softTexture() {
   ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 64);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
+// 입자마다 투명도를 따로 준다 (instAlpha): 연기가 하늘색으로 바래지 않고 그대로 옅어지고, 밝은 눈밭 위에서도 불꽃이 보인다
+function alphaMaterial(opts) {
+  const mat = new THREE.MeshBasicMaterial(opts);
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = 'attribute float instAlpha;\nvarying float vInstAlpha;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vInstAlpha = instAlpha;');
+    sh.fragmentShader = 'varying float vInstAlpha;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.a *= vInstAlpha;');
+  };
+  return mat;
+}
 class Particles {
-  constructor(scene, max) {
+  // solidFire: 불꽃을 빛을 더하는 방식이 아니라 색 그대로 그린다 (눈밭처럼 밝은 땅에서는 더하는 빛이 보이지 않는다)
+  constructor(scene, max, solidFire = false) {
     const tex = softTexture();
-    const quad = new THREE.PlaneGeometry(1, 1);
+    const quad = () => new THREE.PlaneGeometry(1, 1);
     const nFire = Math.floor(max * 0.38), nSmoke = Math.floor(max * 0.42), nDeb = max - nFire - nSmoke;
-    this.fire = new Pool(scene, quad, new THREE.MeshBasicMaterial({ map: tex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }), nFire, 'add');
-    this.smoke = new Pool(scene, quad, new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.6, depthWrite: false }), nSmoke, 'smoke');
+    this.fire = new Pool(scene, quad(), alphaMaterial({ map: tex, transparent: true, blending: solidFire ? THREE.NormalBlending : THREE.AdditiveBlending, depthWrite: false, toneMapped: !solidFire }), nFire, solidFire ? 'fire' : 'add');
+    this.fire.inst.renderOrder = 3;      // 불꽃은 연기에 가리지 않는다 (연기 뒤에서도 비쳐 보인다)
+    this.smoke = new Pool(scene, quad(), alphaMaterial({ map: tex, transparent: true, opacity: 0.9, depthWrite: false }), nSmoke, 'smoke');
+    this.smoke.inst.renderOrder = 2;
     this.debris = new Pool(scene, new THREE.IcosahedronGeometry(0.5, 0), new THREE.MeshLambertMaterial({ flatShading: true }), nDeb, 'solid');
   }
   spawnFire(pos, dir, speed, size, life) {
@@ -715,6 +931,7 @@ class Pool {
     this.inst.count = 0;
     this.inst.setColorAt(0, new THREE.Color(1, 1, 1));
     if (mode === 'solid') this.inst.castShadow = true;
+    else { this.alpha = new THREE.InstancedBufferAttribute(new Float32Array(max).fill(1), 1); this.alpha.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('instAlpha', this.alpha); }
     scene.add(this.inst);
     this.ps = [];
     for (let i = 0; i < max; i++) this.ps.push({ on: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, size: 1, color: new THREE.Color(), o: null, roll: 0 });
@@ -751,8 +968,16 @@ class Pool {
       this.tmp.updateMatrix();
       this.inst.setMatrixAt(n, this.tmp.matrix);
       this.c.copy(p.color);
-      if (this.mode === 'add') this.c.multiplyScalar(k * k);
-      else if (this.mode === 'smoke') this.c.lerp(SKY_COLOR, (1 - k) * 0.9);
+      if (this.mode === 'add') this.c.multiplyScalar(k * k);                          // 빛을 더하는 불꽃: 어두워지며 사라진다
+      else if (this.mode === 'fire') {                                                  // 색 그대로인 불꽃: 처음에는 밝은 노랑, 붉게 식으며 옅어진다
+        if (k > 0.6) this.c.lerp(HOT, (k - 0.6) * 1.6); else this.c.lerp(EMBER, (0.6 - k) * 1.1);
+        this.alpha.array[n] = Math.min(1, k * 2.4);
+      }
+      else if (this.mode === 'smoke') {
+        // 연기: 금방 짙어졌다가 천천히 옅어진다. fade = 하늘색으로 바래는 정도, dense = 짙기
+        this.c.lerp(SKY_COLOR, (1 - k) * (o.fade ?? 0.55));
+        this.alpha.array[n] = (o.dense ?? 0.62) * Math.min(1, (1 - k) * 6) * Math.min(1, k * 2.4);
+      }
       this.inst.setColorAt(n, this.c);
       n++;
     }
@@ -760,7 +985,9 @@ class Pool {
     this.inst.count = n;
     this.inst.instanceMatrix.needsUpdate = true;
     if (this.inst.instanceColor) this.inst.instanceColor.needsUpdate = true;
+    if (this.alpha) this.alpha.needsUpdate = true;
   }
 }
+const EMBER = new THREE.Color(0x8a1f08), HOT = new THREE.Color(0xfff0b0);
 
 export { clamp, DEG };

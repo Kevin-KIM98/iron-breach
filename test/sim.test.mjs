@@ -358,7 +358,7 @@ console.log('\n[M2 적 AI]');
   const d1 = difficulty(1), dMax = difficulty(D.levels);
   check(`난이도 1 → ${D.levels}: 조준 오차 ${D.aimErrStart}° → ${D.aimErrEnd}°, 반응 ${D.reactStart} → ${D.reactEnd}초`, Math.abs(d1.aimErr - D.aimErrStart) < 1e-9 && Math.abs(dMax.aimErr - D.aimErrEnd) < 1e-9 && Math.abs(d1.react - D.reactStart) < 1e-9 && Math.abs(dMax.react - D.reactEnd) < 1e-9 && dMax.aimErr < d1.aimErr);
   check('난이도: 예측 조준 0% → 30%(난이도 4) → 60%(난이도 8)', difficulty(3).lead === 0 && difficulty(4).lead === 0.3 && difficulty(7).lead === 0.3 && difficulty(8).lead === 0.6 && difficulty(10).lead === 0.6);
-  const ws = [1, 2, 3].map((n) => createWorld({ mode: 'mission', mission: n }));
+  const ws = [1, 3, 4].map((n) => createWorld({ mode: 'mission', mission: n }));
   check('미션이 올라갈수록 적의 조준이 정확해진다 (미션마다 난이도 숫자가 다르다)', ws[0].diff.aimErr > ws[1].diff.aimErr && ws[1].diff.aimErr > ws[2].diff.aimErr && ws[0].diff.react > ws[2].diff.react,
     ws.map((w) => w.diff.aimErr.toFixed(2)).join(' > '));
 }
@@ -477,8 +477,9 @@ console.log('\n[미션 — 전장]');
   const M = CONFIG.missions;
   for (let n = 1; n <= MISSION_COUNT; n++) {
     const L = missionLayout(n);
-    counts.push(L.enemies.length);
-    if (L.enemies.length > M.maxEnemies || L.slots.length < 6 || !L.slots.some(s => s.row === 'front') || !L.slots.some(s => s.row === 'rear')) ok = false;
+    const ambush = M.list[n - 1].kind === 'ambush';
+    counts.push(L.enemies.length + L.convoy.length);
+    if (L.enemies.length + L.convoy.length > M.maxEnemies || L.slots.length < 6 || !L.slots.some(s => s.row === 'front') || !L.slots.some(s => s.row === 'rear')) ok = false;
     const spots = [L.playerStart, ...L.slots, ...L.enemies, ...L.pickups];
     for (const s of spots) {
       if (Math.abs(s.x) > L.half - 6 || Math.abs(s.z) > L.half - 6) { clear = false; info = `밖 ${s.x},${s.z}`; }
@@ -490,16 +491,23 @@ console.log('\n[미션 — 전장]');
       for (const r of L.rocks) if (Math.hypot(s.x - r.x, s.z - r.z) < r.r + 3.4) { clear = false; info = `미션 ${n} 바위 ${s.x},${s.z}`; }
     }
     // 배치 자리는 출발 쪽(남쪽), 기지는 북쪽. 대전차포는 기지 원 밖 (원 안에 있으면 못 움직여서 점령을 계속 막는다)
+    if (ambush) {
+      // 매복: 기지 없음. 적 행렬은 길 들머리(동쪽 끝)에서 나와 서쪽 끝으로 빠진다. 배치 자리는 길보다 남쪽
+      const last = L.route[L.route.length - 1];
+      if (L.base || L.enemies.length || !L.convoy.length || !(L.entry.x > 80) || !(last[0] < -80) || !L.slots.every(s => s.z < 20) || !L.woods.length) ok = false;
+      if (L.convoy.some((c, i) => i > 0 && c.t <= L.convoy[i - 1].t)) ok = false;
+      continue;
+    }
     if (!L.slots.every(s => s.z < -20) || L.base.z < 50) ok = false;
     if (L.enemies.some(e => e.type === 'atgun' && Math.hypot(e.x - L.base.x, e.z - L.base.z) <= M.capture.radius + 2)) ok = false;
     if (!L.enemies.some(e => Math.hypot(e.x - L.base.x, e.z - L.base.z) <= M.capture.radius)) ok = false;   // 기지 수비대가 있다
   }
-  check(`미션 ${MISSION_COUNT}개: 적은 ${M.maxEnemies}대 이하, 배치 자리는 남쪽·기지는 북쪽, 기지에 수비대가 있다`, ok && MISSION_COUNT === M.list.length, counts.join(' / '));
+  check(`미션 ${MISSION_COUNT}개: 적은 ${M.maxEnemies}대 이하, 배치 자리는 남쪽·기지는 북쪽, 기지에 수비대가 있다 (매복 미션은 기지 대신 적 행렬의 길)`, ok && MISSION_COUNT === M.list.length, counts.join(' / '));
   check('출발 자리·배치 자리·적의 자리·보급 상자가 벽·바위와 겹치지 않는다', clear, info);
   check('미션이 올라갈수록 적이 많아지고 보상이 커진다',
-    counts[0] < counts[1] && counts[1] < counts[2] && M.list[0].reward < M.list[1].reward && M.list[1].reward < M.list[2].reward && M.list[0].diff < M.list[2].diff);
-  const w3 = createWorld({ mode: 'mission', mission: 3 });
-  check('미션 3에는 대전차포 3문이 있고, 전장에 보급 상자가 놓여 있다', w3.enemies.filter(e => e.enemyType === 'atgun').length === 3 && w3.pickups.length >= 2);
+    counts[0] < counts[1] && counts[1] < counts[2] && counts[2] < counts[3] && M.list.every((m, i) => i === 0 || m.reward > M.list[i - 1].reward) && M.list[0].diff < M.list[3].diff, counts.join(' < '));
+  const w3 = createWorld({ mode: 'mission', mission: 4 });
+  check('미션 4에는 대전차포 3문이 있고, 전장에 보급 상자가 놓여 있다', w3.enemies.filter(e => e.enemyType === 'atgun').length === 3 && w3.pickups.length >= 2);
   const wx = createWorld({ mode: 'mission', mission: 99 });
   check('없는 미션 번호는 마지막 미션으로 연다', wx.mission.n === MISSION_COUNT);
 }
@@ -531,7 +539,7 @@ console.log('\n[미션 — 아군 전차]');
 }
 {
   // 중전차: 시야 75m 밖 · 사거리 140m 안의 적 — 발견되기 전에는 쏘지 않고, 정찰 드론이 발견하면 쏜다
-  const w = missionField(3);
+  const w = missionField(4);
   deployAlly(w, 5, 'heavy'); startBattle(w);
   const a = w.allies[0], p = w.player, R = CONFIG.support.recon;
   p.x = 90; p.z = -95;                                   // 내 탱크는 멀리 (내 시야 150m 밖)
@@ -628,7 +636,7 @@ console.log('\n[미션 — 아군 전차]');
 console.log('\n[미션 — 자폭 드론 편대]');
 {
   const S = CONFIG.support.strike;
-  const w = missionField(3);
+  const w = missionField(4);
   deployAlly(w, 1, 'medium'); startBattle(w);
   const a = w.allies[0], p = w.player;
   const gun = dummy(w, 'atgun', 0, 40), tank = dummy(w, 'main', 7, 45), far = dummy(w, 'main', 60, 40);
@@ -652,22 +660,22 @@ console.log('\n[미션 — 자폭 드론 편대]');
   check('조준한 곳이 없으면(하늘) 부를 수 없다', callSupport(w, 'recon', null).why === 'aim');
 }
 {
-  const w = missionField(3); startBattle(w); w.events = [];
+  const w = missionField(4); startBattle(w); w.events = [];
   callSupport(w, 'strike', [0, 0, 20]);
   run(w, {}, 8);
   check('적이 없는 곳에 보내면 그 자리에 떨어져 터진다', w.events.filter(e => e.type === 'droneBoom').length === CONFIG.support.strike.count && w.drones.length === 0);
   const w1 = missionField(1); startBattle(w1);
   const r = callSupport(w1, 'strike', [0, 0, 20]), r2 = callSupport(w1, 'recon', [0, 0, 20]);
   check('미션 1에서는 드론 지원을 쓸 수 없다', !r.ok && r.why === 'locked' && !r2.ok && r2.why === 'locked' && w1.drones.length === 0);
-  const w2 = missionField(2, { cmd: { drone: 2 } });
-  check('「드론 지원」 업그레이드는 그 미션에서 쓸 수 있는 드론만 늘린다 (미션 2: 정찰 2 → 4, 자폭 0 그대로)',
-    w2.mission.support.recon.max === CONFIG.missions.list[1].support.recon + 2 && w2.mission.support.recon.charges === w2.mission.support.recon.max && w2.mission.support.strike.max === 0);
-  const wd = missionField(3);
+  const w2 = missionField(3, { cmd: { drone: 2 } });
+  check('「드론 지원」 업그레이드는 그 미션에서 쓸 수 있는 드론만 늘린다 (미션 3: 정찰 2 → 4, 자폭 0 그대로)',
+    w2.mission.support.recon.max === CONFIG.missions.list[2].support.recon + 2 && w2.mission.support.recon.charges === w2.mission.support.recon.max && w2.mission.support.strike.max === 0);
+  const wd = missionField(4);
   check('배치 중에는 드론·지휘를 쓸 수 없다', !callSupport(wd, 'recon', [0, 0, 0]).ok && !setOrder(wd, 'advance').ok && !callFocus(wd, [0, 0, 0]).ok && wd.mission.order === 'hold');
 }
 {
   // 아군 드론이 적의 포탄에 맞아 떨어져도 격파 수·스크랩이 생기지 않는다
-  const w = missionField(3); startBattle(w);
+  const w = missionField(4); startBattle(w);
   callSupport(w, 'recon', [0, 0, 20]);
   const d = w.drones[0];
   w.events = [];
@@ -737,7 +745,7 @@ console.log('\n[미션 — 적의 방어]');
 }
 {
   // 대전차포: 차체가 낮아 차체를 겨누면 윗면에 스쳐 도탄된다 → 방패(포탑) 가운데를 겨눈다
-  const w = missionField(3); startBattle(w);
+  const w = missionField(4); startBattle(w);
   const p = w.player; p.x = 0; p.z = -20;
   const g = dummy(w, 'atgun', 0, 40);
   check('대전차포는 방패 가운데를 겨눈다 (전차는 차체)', aimHeight(g) === g.cfg.turret.y && aimHeight(p) === p.cfg.hull.y + 0.3);
@@ -796,13 +804,16 @@ console.log('\n[미션 — 점령 · 승패]');
   };
   const w1 = win(1);
   check('미션 1을 깨면 경전차 「바이퍼」가 해금된다', w1.state === 'won' && w1.unlocked.includes('light') && !w1.unlocked.includes('heavy') && w1.events.some(e => e.type === 'unlock' && e.tank === 'light'));
-  const w2 = win(2, { unlocked: ['light'] });
+  // 미션 2(매복)는 기지가 없다: 적 행렬이 모두 격파되면 이긴다
+  const w2 = missionField(2, { unlocked: ['light'] }); startBattle(w2);
+  w2.mission.queue = []; w2.events = [];
+  run(w2, {}, 0.1);
   check('미션 2를 깨도 중전차는 아직 잠겨 있다', w2.state === 'won' && !w2.unlocked.includes('heavy') && !w2.events.some(e => e.type === 'unlock'));
   const w3 = win(3, { unlocked: ['light'] });
   check('미션 3을 깨면 중전차 「모놀리스」가 해금된다', w3.unlocked.includes('heavy') && w3.events.some(e => e.type === 'unlock' && e.tank === 'heavy'));
 }
 {
-  const w = createWorld({ mode: 'mission', mission: 2 });
+  const w = createWorld({ mode: 'mission', mission: 3 });
   autoDeploy(w); startBattle(w);
   w.events = [];
   applyDamage(w, w.player, 9999);
@@ -838,6 +849,7 @@ console.log('\n[미션 — 끝까지 깨기 (봇)]');
   };
   let allWon = true, info = [], steps = 0, ms = 0, scrapOk = true, usedDrone = false;
   for (let n = 1; n <= MISSION_COUNT; n++) {
+    if (CONFIG.missions.list[n - 1].kind === 'ambush') continue;       // 매복 미션은 아래 [전술 지휘] 에서 깬다
     const w = createWorld({ mode: 'mission', mission: n, seed: 3 });
     autoDeploy(w); startBattle(w);
     const t0 = performance.now();
@@ -856,7 +868,7 @@ console.log('\n[미션 — 끝까지 깨기 (봇)]');
     if (!(w.scrap > 0)) scrapOk = false;
     info.push(`${n}: ${w.state} ${Math.round(w.mission.time)}초 ★${w.mission.result ? w.mission.result.stars : 0} 손실 ${w.mission.losses} 체력 ${Math.round(w.player.hp)}`);
   }
-  check(`봇이 미션 1~${MISSION_COUNT}을 끝까지 깬다 (배치 → 전투 → 드론 → 점령)`, allWon && usedDrone, info.join(' / '));
+  check(`직접 조종 봇이 점령 미션을 끝까지 깬다 (배치 → 전투 → 드론 → 점령)`, allWon && usedDrone, info.join(' / '));
   check('미션을 깨면 스크랩이 쌓인다 (보상 + 주운 것)', scrapOk);
   check('미션 시뮬레이션 1스텝 평균 1.5ms 미만', ms / steps < 1.5, `${(ms / steps).toFixed(3)}ms`);
 }
@@ -1088,7 +1100,7 @@ console.log('\n[M3 정비소]');
   }
   {
     // 지휘 업그레이드
-    const w = atShop(99999, { mission: 3 });
+    const w = atShop(99999, { mission: 4 });
     const pts = deployPoints(w), s0 = w.scrap;
     check('정비소 항목: 내 탱크 4종 + 지휘 3종 (수리·고폭탄 묶음은 없앰)',
       shopItems(w).map(i => i.key).join(',') === 'armor,loader,gun,engine,deploy,drone,ally' && shopItem(w, 'repair') === null && shopItem(w, 'he') === null);
@@ -1456,7 +1468,7 @@ console.log('\n[M4 사운드 — 사건 → 효과음 대응]');
   }
   {
     // 실제 한 판에서 나오는 모든 사건이 아는 효과음으로만 바뀐다
-    const w = createWorld({ mode: 'mission', mission: 3 });
+    const w = createWorld({ mode: 'mission', mission: 4 });
     const used = new Set(), bad = [];
     const hear = () => {
       const ear = { x: w.player.x, z: w.player.z, yaw: w.player.turretYaw, playerId: w.player.id };
@@ -1655,7 +1667,7 @@ console.log('\n[실사풍 3D 모델 (models/) — 파일이 온전하고 판정�
 
   console.log('\n[배경 (js/scenery.js) — 화면 장식일 뿐 판정을 바꾸지 않고, 삼각형 상한 안]');
   const SC = await import('../js/scenery.js');
-  const L = CONFIG.look, S = L.scenery, wv = createWorld({ mode: 'mission', mission: 2 }), rg = createWorld({ mode: 'range' });
+  const L = CONFIG.look, S = L.scenery, wv = createWorld({ mode: 'mission', mission: 3 }), rg = createWorld({ mode: 'range' });
   // 벽: 윗선이 낮아질 뿐 판정 상자보다 높아지거나 길어지지 않는다
   let wallOk = true, cols = 0, maxDrop = 0;
   for (const w of [...wv.walls, ...rg.walls]) {
@@ -1736,7 +1748,7 @@ console.log('\n[멈춤 방지 — 한 부분의 오류가 게임 전체를 세�
   const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
   check('게임 루프: 다음 프레임 예약이 오류와 무관하게 실행되고, 화면·소리·HUD 가 각각 감싸져 있다',
     /function frame\(now\) \{\s*guard\('진행', \(\) => tick\(now\)\);\s*requestAnimationFrame\(frame\);\s*\}/.test(main)
-    && ["guard('화면', () => R.sync(dt * flow))", "guard('그리기', () => R.render())", "guard('연출', () => R.onEvent(ev))", "guard('HUD', () => ui.update(", "guard('배치', () => mui.onEvent(ev))", "guard('소리', () => audio.onEvent(ev, ear))"].every((t) => main.includes(t)));
+    && ["guard('화면', () => R.sync(dt))", "guard('화면', () => R.updateTactical(cam))", "guard('그리기', () => R.render())", "guard('연출', () => R.onEvent(ev))", "guard('HUD', () => ui.update(", "guard('배치', () => mui.onEvent(ev))", "guard('소리', () => audio.onEvent(ev, ear))"].every((t) => main.includes(t)));
   // 판 번호: index.html 에 찍힌 번호·모듈 목록이 지금 파일과 같다 (js·css 를 고치고 안 찍으면 여기서 걸린다)
   const { currentStamp, readStamp } = await import('../tools/stamp.mjs');
   const now = currentStamp(), html = readStamp();
@@ -1847,6 +1859,357 @@ console.log('\n[쉬운 난이도 — 한 방 격파 · 낮춘 피해]');
     for (let i = 0; i < n && w.state === 'playing'; i++) { stepWorld(w, input(), DT); w.events.length = 0; }
     check('미션 1: 제자리에서 쏘기만 해도 2분 동안 체력이 절반 이상 남는다 (쉬운 난이도)', w.state === 'playing' && w.player.hp >= w.player.maxHp * 0.5,
       `체력 ${Math.round(w.player.hp)}/${w.player.maxHp}, 남은 적 ${enemiesLeft(w)}, 아군 손실 ${w.mission.losses}`);
+  }
+}
+
+console.log('\n[전술 지휘 — 위에서 내려다보며 여러 부대를 지휘한다 (기획서 ⑭)]');
+{
+  const { orderMove, orderAttack, orderStop, orderAdvance, supportReady } = await import('../js/sim/mission.js');
+  const { myUnits, bodyCfg, castSegment } = await import('../js/sim/core.js');
+  const { findPath, navGrid, clearLine } = await import('../js/sim/path.js');
+  const { seeDist } = await import('../js/sim/ai.js');
+  const { inWoods } = await import('../js/sim/map.js');
+  const { createTactics } = await import('../js/tactics.js');
+  const { makeSquadMesh, squadSpots } = await import('../js/models.js');
+  const SC = await import('../js/scenery.js');
+  const T = CONFIG.tactics;
+  const tac = (n, extra = {}) => createWorld({ mode: 'mission', mission: n, tactical: true, seed: 7, ...extra });
+  const run = (w, sec, each) => { const n = Math.round(sec / DT); for (let i = 0; i < n && w.state === 'playing'; i++) { if (each && each(i) === false) break; stepWorld(w, {}, DT); w.events.length = 0; } };
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+
+  {
+    const old = createWorld({ mode: 'mission', mission: 1 });
+    const w = tac(1);
+    check('전술 지휘는 켰을 때만 (기본값은 예전 직접 조종 — 예전 테스트 그대로)', old.tactical === false && !old.player.ai && w.tactical === true);
+    check('지휘 전차도 부대 하나: 스스로 싸우는 두뇌(ai)와 시야·사거리를 가진다', !!w.player.ai && w.player.adef.sight === T.command.sight && w.player.adef.range === T.command.range && w.player.team === 'player');
+    autoDeploy(w); startBattle(w);
+    w.enemies.length = 0;                                   // 보이는 적이 없으면 스스로도 쏘지 않는다
+    const p = w.player, x0 = p.x, z0 = p.z;
+    for (let i = 0; i < 120; i++) { stepWorld(w, { moveY: 1, turn: 1, fire: true, aimPoint: [0, 0, 50] }, DT); w.events.length = 0; }
+    check('탱크 시점 조작은 없다: 조이스틱·발사 입력을 줘도 지휘 전차가 움직이거나 쏘지 않는다', dist(p, { x: x0, z: z0 }) < 0.5 && w.stats.shots === 0, `${dist(p, { x: x0, z: z0 }).toFixed(2)}m, ${w.stats.shots}발`);
+    check('전투가 시작되면 모든 부대가 제자리를 지킨다 (명령을 기다린다)', myUnits(w).every((u) => u.ai.order === 'hold'));
+  }
+
+  // ── 이동 명령 · 길찾기 ──
+  {
+    const w = tac(1);
+    autoDeploy(w); startBattle(w);
+    w.enemies.length = 0;                                   // 싸움 없이 이동만 본다
+    const us = myUnits(w), ids = us.map((u) => u.id);
+    const r = orderMove(w, ids, 10, -30);
+    const dests = us.map((u) => u.ai.dest);
+    const gaps = [];
+    for (let i = 0; i < dests.length; i++) for (let j = i + 1; j < dests.length; j++) gaps.push(Math.hypot(dests[i][0] - dests[j][0], dests[i][1] - dests[j][1]));
+    check('이동 명령: 고른 부대 모두가 찍은 곳 둘레에 간격을 두고 설 자리를 받는다', r.ok && r.n === us.length && us.every((u) => u.ai.order === 'move') && Math.min(...gaps) >= T.formation * 0.8
+      && dests.every((d) => Math.hypot(d[0] - 10, d[1] + 30) <= T.formation * 2.5), `간격 ${gaps.map((g) => g.toFixed(1))}`);
+    check('이동 명령은 사건으로 알린다 (화면의 도착 표시·소리)', w.events.some((e) => e.type === 'unitOrder' && e.kind === 'move' && e.n === us.length && e.pos[0] === 10));
+    w.events.length = 0;
+    run(w, 40);
+    check('부대가 찍은 곳에 도착하면 그 자리를 지킨다', us.every((u, i) => Math.hypot(u.x - dests[i][0], u.z - dests[i][1]) <= T.moveStop + T.formation && u.ai.order === 'hold' && Math.abs(u.speed) < 1),
+      us.map((u, i) => `${Math.hypot(u.x - dests[i][0], u.z - dests[i][1]).toFixed(1)}m ${u.ai.order}`).join(' · '));
+    check('남의 부대·격파된 부대·전투 밖에서는 명령이 듣지 않는다', !orderMove(w, [999999], 0, 0).ok && !orderMove(tac(1), ids, 0, 0).ok);
+  }
+  {
+    // 미션 3 (폐허): 벽 너머로 보내면 돌아서 간다
+    const w = tac(3);
+    const G = navGrid(w), wall = w.walls[Math.floor(w.walls.length / 2)];
+    const blockedCells = G.blocked.reduce((a, v) => a + v, 0);
+    const path = findPath(w, 0, -86, 12, 66);
+    let ok = path.length >= 2, px = 0, pz = -86;
+    for (const [x, z] of path) { if (!clearLine(G, px, pz, x, z)) ok = false; px = x; pz = z; }
+    check('길찾기: 벽·바위가 막은 칸을 지나지 않는 길목을 돌려준다 (미션 3 출발점 → 적 기지)', ok && blockedCells > 20 && Math.hypot(px - 12, pz - 66) < CONFIG.path.cell * 2, `${path.length}개 길목, 막힌 칸 ${blockedCells}`);
+    const inWall = findPath(w, 0, -86, wall.x, wall.z), end = inWall[inWall.length - 1];
+    check('벽 속을 찍으면 가장 가까운 빈 곳으로 간다', Math.hypot(end[0] - wall.x, end[1] - wall.z) > 0.5 && Math.hypot(end[0] - wall.x, end[1] - wall.z) < 16 && clearLine(G, end[0], end[1], end[0], end[1]));
+    check('막힌 것이 없으면 곧장 간다 (길목 1개)', findPath(tac(1), 0, -86, 0, -70).length === 1);
+    autoDeploy(w); startBattle(w);
+    w.enemies.length = 0;
+    const u = w.player;
+    orderMove(w, [u.id], 12, 66);
+    run(w, 90);
+    check('지휘 전차가 폐허 사이를 지나 적 기지까지 간다 (벽에 걸려 멈추지 않는다)', Math.hypot(u.x - 12, u.z - 66) < 12, `남은 거리 ${Math.hypot(u.x - 12, u.z - 66).toFixed(1)}m`);
+  }
+
+  // ── 공격 · 정지 · 돌격 ──
+  {
+    const w = tac(1);
+    autoDeploy(w); startBattle(w);
+    const us = myUnits(w), ids = us.map((u) => u.id), e = w.enemies[0];
+    e.spot = 0;
+    check('공격 명령은 「발견된 적」에게만 내릴 수 있다', !orderAttack(w, ids, e.id).ok && w.events.some((v) => v.type === 'cmdDenied' && v.why === 'none'));
+    e.spot = 5;
+    const r = orderAttack(w, ids, e.id);
+    check('공격 명령: 고른 부대가 그 적을 노린다', r.ok && us.every((u) => u.ai.order === 'attack' && u.ai.atk === e.id));
+    const d0 = Math.min(...us.map((u) => dist(u, e)));
+    run(w, 60, () => e.alive);
+    check('공격 명령을 받은 부대가 다가가서 그 적을 격파한다', !e.alive, `처음 거리 ${d0.toFixed(0)}m, 체력 ${e.hp}`);
+    w.events.length = 0;
+    const s = orderStop(w, ids);
+    check('정지: 지금 있는 자리를 지킨다', s.ok && myUnits(w).every((u) => u.ai.order === 'hold' && Math.hypot(u.home.x - u.x, u.home.z - u.z) < 0.01) && w.events.some((v) => v.type === 'unitOrder' && v.kind === 'stop'));
+    const a = orderAdvance(w, [w.player.id]);
+    check('돌격: 고른 부대만 스스로 나아간다', a.ok && a.n === 1 && w.player.ai.order === 'advance' && w.allies.filter((u) => u.alive).every((u) => u.ai.order === 'hold'));
+    setOrder(w, 'advance');
+    check('전군 명령(돌격/정지)은 부대마다 내린 명령을 지운다', w.mission.order === 'advance' && myUnits(w).every((u) => u.ai.order === null));
+  }
+
+  // ── 승패 규칙 ──
+  {
+    const w = tac(1);
+    autoDeploy(w); startBattle(w);
+    const scrap0 = w.scrap, e = w.enemies[0];
+    applyDamage(w, e, 9999, w.allies[0].id);
+    check('격파 보상(스크랩)은 바로 들어온다 (주우러 갈 필요 없다)', w.scrap > scrap0 && w.events.some((v) => v.type === 'scrapGet') && !w.pickups.some((k) => k.kind === 'scrap'));
+    applyDamage(w, w.player, 99999);
+    check('지휘 전차를 잃어도 다른 부대가 남아 있으면 계속된다 (손실 1)', !w.player.alive && w.state === 'playing' && w.mission.losses === 1);
+    w.events.length = 0;
+    for (const a of w.allies) applyDamage(w, a, 99999);
+    const over = w.events.find((v) => v.type === 'gameOver');
+    check('모든 부대를 잃으면 패배 (부대 전멸)', w.state === 'lost' && !!over && !over.won && over.why === 'wiped');
+  }
+  {
+    const w = tac(1);
+    autoDeploy(w); startBattle(w);
+    const M = w.mission, a = w.allies[0];
+    w.enemies.length = 0;
+    a.x = M.base.x; a.z = M.base.z; a.home = { x: a.x, z: a.z, yaw: 0 };
+    run(w, 3);
+    check('기지 점령: 지휘 전차가 아니라 어느 부대든 원 안에 있으면 점령이 오른다', M.capture > 0 && M.inBase && dist(w.player, M.base) > M.base.r);
+    run(w, CONFIG.missions.capture.time + 5);
+    check('점령을 끝내면 승리', w.state === 'won' && M.result && M.result.won && M.result.stars >= 1);
+  }
+  {
+    const w = tac(3);
+    w.godMode = true;
+    autoDeploy(w); startBattle(w);
+    const hp = myUnits(w).map((u) => u.hp);
+    for (const u of myUnits(w)) applyDamage(w, u, 50);
+    check('검수용 무적(&god)은 내 부대 모두에게 듣는다', myUnits(w).every((u, i) => u.hp === hp[i]));
+  }
+
+  // ── 보병 ──
+  {
+    const A = CONFIG.allies.types.inf, B = CONFIG.infBody;
+    check('보병 분대: 값싸고(포인트 1) 느리고 사거리가 짧다. 장갑이 없다(soft)', A.cost === 1 && A.range < CONFIG.allies.types.light.range && A.maxSpeed < CONFIG.allies.types.heavy.maxSpeed && B.soft === true && bodyCfg('inf') === B && !!CONFIG.enemies.inf);
+    const w = tac(3);
+    const r = placeNext(w, 'inf');
+    const inf = w.allies.find((a) => a.allyType === 'inf');
+    check('보병 분대를 배치할 수 있다', r.ok && !!inf && inf.cfg.soft === true && deployUsed(w) === A.cost);
+    placeNext(w, 'heavy'); startBattle(w);
+    // 정면에서 아주 비스듬히 맞아도 도탄이 없다 (전차라면 튕긴다)
+    const squad = w.allies.find((a) => a.allyType === 'inf');
+    const foe = w.enemies.find((e) => e.alive && !e.cfg.soft);
+    w.events.length = 0;
+    spawnShell(w, [squad.x + 6, 1.0, squad.z + 0.2], [-1, 0, -0.02], 'AP', foe, 30);
+    for (let i = 0; i < 6; i++) stepWorld(w, {}, DT);
+    check('보병은 맞으면 도탄 없이 그대로 피해를 입는다', !w.events.some((v) => v.type === 'ricochet' && v.id === squad.id) && squad.hp < squad.maxHp, `체력 ${squad.hp}/${squad.maxHp}`);
+    const eInf = w.enemies.find((e) => e.enemyType === 'inf');
+    check('미션 3에는 적 보병도 있다', !!eInf && eInf.cfg.soft === true);
+    const from = [eInf.x - 8, 1, eInf.z], to = [eInf.x + 8, 1, eInf.z];
+    const live = castSegment(w, from, to, -1, null);
+    applyDamage(w, eInf, 9999, w.player.id);
+    const dead = castSegment(w, from, to, -1, null);
+    check('쓰러진 보병 분대는 포탄을 막지 않는다 (전차 잔해와 다르다)', !!live && live.obj === eInf && (!dead || dead.obj !== eInf));
+    const m = makeSquadMesh(B, [0x4a5a3a, 0x2a3324]);
+    m.group.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(m.group), tol = 0.4;
+    check('보병 생김새는 판정 상자를 0.4m 넘게 벗어나지 않는다', m.squad && m.men.length === B.men && squadSpots(B).length === B.men
+      && box.min.x >= -B.hull.w / 2 - tol && box.max.x <= B.hull.w / 2 + tol && box.min.z >= -B.hull.l / 2 - tol && box.max.z <= B.hull.l / 2 + tol && box.max.y <= B.hull.y + B.hull.h / 2 + tol && box.min.y >= -0.05,
+      `x ${box.min.x.toFixed(2)}~${box.max.x.toFixed(2)} z ${box.min.z.toFixed(2)}~${box.max.z.toFixed(2)} y ${box.max.y.toFixed(2)}`);
+  }
+
+  // ── 숲 은폐 ──
+  {
+    const Wd = CONFIG.woods;
+    const w = tac(2);
+    autoDeploy(w); startBattle(w);
+    run(w, 1);
+    const hidden = myUnits(w).filter((u) => inWoods(w.woods, u.x, u.z));
+    check('매복 미션: 추천 배치의 모든 부대가 숲 안에서 시작한다', hidden.length === myUnits(w).length && hidden.every((u) => u.cover === true), `${hidden.length}/${myUnits(w).length}`);
+    const u = w.player;
+    check('숲 안의 부대는 가까이(woods.sight) 와야 보인다. 보병은 더 가까이', seeDist(u, 100) === Wd.sight && seeDist(w.allies.find((a) => a.allyType === 'inf'), 100) === Wd.softSight && Wd.softSight < Wd.sight);
+    fireShell(w, u);
+    check('포를 쏘면 잠깐(woods.reveal 초) 드러난다', u.revealT === Wd.reveal && seeDist(u, 100) === 100);
+    run(w, Wd.reveal + 0.5);
+    check('시간이 지나면 다시 숨는다', u.revealT === 0 && seeDist(u, 100) === Wd.sight);
+    const open = tac(1); autoDeploy(open); startBattle(open); run(open, 0.2);
+    check('숲이 없는 전장에서는 숨을 수 없다', open.woods.length === 0 && myUnits(open).every((t) => !t.cover) && seeDist(open.player, 100) === 100);
+  }
+
+  // ── 매복 미션 ──
+  {
+    const d = CONFIG.missions.list[1], L = missionLayout(2);
+    const w = tac(2);
+    const M = w.mission;
+    check('미션 2 는 매복: 기지가 없고, 길을 따라 지나갈 적 행렬이 정해져 있다', d.kind === 'ambush' && d.theme === 'snow' && M.kind === 'ambush' && M.base === null && M.queue.length === L.convoy.length && M.total === 8 && w.enemies.length === 0 && enemiesLeft(w) === 8);
+    w.godMode = true;
+    startBattle(w);
+    w.player.x = 95; w.player.z = -95; w.player.home = { x: 95, z: -95, yaw: 0 };       // 길에서 멀리: 아무도 막지 않는다
+    let first = null, convoyEv = 0, maxAlive = 0;
+    const n = Math.round(240 / DT);
+    for (let i = 0; i < n && w.state === 'playing'; i++) {
+      stepWorld(w, {}, DT);
+      if (!first && w.enemies.length) first = { t: w.time, x: w.enemies[0].x, z: w.enemies[0].z, route: !!w.enemies[0].ai.route };
+      convoyEv += w.events.filter((e) => e.type === 'convoy').length;
+      maxAlive = Math.max(maxAlive, w.enemies.length);
+      w.events.length = 0;
+    }
+    check('적 행렬은 정해진 때에 동쪽 길 끝에서 나타나 길을 따라간다', !!first && Math.abs(first.t - L.convoy[0].t) < 0.5 && Math.hypot(first.x - L.entry.x, first.z - L.entry.z) < 3 && first.route && convoyEv === 1, JSON.stringify(first));
+    check(`막지 않으면 적이 서쪽으로 빠져나가고, ${d.maxEscape}대를 넘기면 패배한다`, w.state === 'lost' && M.escaped === d.maxEscape + 1 && M.result && !M.result.won, `${w.state} 놓침 ${M.escaped}`);
+    check('빠져나간 적은 전장에서 사라진다 (남아서 싸우지 않는다)', w.enemies.every((e) => !e.escaped) && maxAlive <= CONFIG.missions.maxEnemies);
+  }
+  {
+    // 나오는 대로 격파하면 승리. 한 대도 안 놓치면 세 번째 별
+    const win = (leak) => {
+      const w = tac(2);
+      autoDeploy(w); startBattle(w);
+      w.godMode = true;
+      for (const u of myUnits(w)) { u.x = 90 - u.id % 7; u.z = -95; u.home = { x: u.x, z: u.z, yaw: 0 }; }     // 싸움에 끼지 않는다
+      let leaked = 0;
+      const n = Math.round(300 / DT);
+      for (let i = 0; i < n && w.state === 'playing'; i++) {
+        stepWorld(w, {}, DT);
+        w.events.length = 0;
+        for (const e of w.enemies) if (e.alive && e.x < 40) { if (leaked < leak) { if (!e.leak) { e.leak = true; leaked++; } } if (!e.leak) applyDamage(w, e, 99999, w.player.id); }
+      }
+      return w;
+    };
+    const clean = win(0), one = win(1);
+    check('매복 성공: 행렬을 모두 막으면 승리, 손실·놓침이 없으면 별 3개', clean.state === 'won' && clean.mission.result.stars === 3 && clean.mission.escaped === 0 && clean.mission.result.reward > 0, `${clean.state} ★${clean.mission.result && clean.mission.result.stars}`);
+    check('한 대를 놓치면 이겨도 별 2개', one.state === 'won' && one.mission.escaped === 1 && one.mission.result.stars === 2, `${one.state} 놓침 ${one.mission.escaped} ★${one.mission.result && one.mission.result.stars}`);
+  }
+  {
+    // 숲을 지나오는 행렬은 숲을 빠져나오기 전에는 발견되지 않는다 → 싸움이 길 한가운데서 벌어진다
+    const w = tac(2);
+    autoDeploy(w); startBattle(w);
+    const east = w.woods[w.woods.length - 1];
+    let early = 0, seen = false;
+    run(w, 30, () => {
+      for (const e of w.enemies) {
+        if (!e.alive) continue;
+        if (e.spot > 0) seen = true;
+        if (e.spot > 0 && e.cover && !(e.revealT > 0) && myUnits(w).every((u) => dist(u, e) > CONFIG.woods.sight)) early++;
+      }
+    });
+    check('동쪽 숲 속의 적 행렬은 숲을 빠져나와야 발견된다', inWoods([east], missionLayout(2).entry.x, missionLayout(2).entry.z) && early === 0 && seen, `숲 속에서 발견된 횟수 ${early}`);
+  }
+
+  // ── 조작 규칙 (js/tactics.js): 무엇을 눌렀는가 → 선택 · 이동 · 공격 · 드론 ──
+  {
+    const w = tac(3);
+    autoDeploy(w); startBattle(w);
+    const Tc = createTactics(w), us = myUnits(w), a = us[1], e = w.enemies[0];
+    check('처음에는 아무도 고르지 않았다 → 땅을 눌러도 명령이 나가지 않는다', Tc.selected.size === 0 && Tc.tap([0, 0, -40]).type === 'none' && us.every((u) => u.ai.order === 'hold'));
+    const s1 = Tc.tap([a.x + 1, 0, a.z - 1]);
+    check('부대를 누르면 고른다', s1.type === 'select' && s1.on && Tc.selected.has(a.id) && Tc.selected.size === 1);
+    const s2 = Tc.tap([w.player.x, 0, w.player.z]);
+    check('다른 부대를 누르면 함께 고른다 (여러 부대)', s2.type === 'select' && Tc.selected.size === 2 && Tc.selected.has(w.player.id));
+    check('고른 부대를 다시 누르면 뺀다', Tc.tap([w.player.x, 0, w.player.z]).on === false && Tc.selected.size === 1);
+    const mv = Tc.tap([a.x + 20, 0, a.z + 25]);
+    check('땅을 누르면 고른 부대만 이동한다', mv.type === 'move' && mv.ok && a.ai.order === 'move' && us.filter((u) => u !== a).every((u) => u.ai.order === 'hold'));
+    e.spot = 0;
+    const hid = Tc.tap([e.x, 0, e.z]);
+    check('발견되지 않은 적은 누를 수 없다 (그곳으로 이동할 뿐)', hid.type === 'move');
+    e.spot = 5;
+    const at = Tc.tap([e.x + 2, 0, e.z]);
+    check('발견된 적을 누르면 고른 부대가 공격한다', at.type === 'attack' && at.ok && at.id === e.id && a.ai.order === 'attack' && a.ai.atk === e.id);
+    Tc.command('all');
+    check('전체 선택 버튼: 모든 부대를 고른다. 다시 누르면 해제', Tc.allSelected() && Tc.selected.size === us.length && (Tc.command('all'), Tc.selected.size === 0));
+    Tc.command('advance');
+    check('아무도 안 고르고 돌격·정지를 누르면 모든 부대에게 내린다', us.every((u) => u.ai.order === 'advance') && (Tc.command('stop'), us.every((u) => u.ai.order === 'hold')));
+    const left = w.mission.support.recon.charges;
+    const rc = Tc.command('recon');
+    check('정찰 드론 버튼을 누르면 보낼 곳을 고르는 상태가 된다', rc.ok && Tc.mode === 'recon' && supportReady(w, 'recon').ok && w.mission.support.recon.charges === left);
+    const sp = Tc.tap([e.x, 0, e.z]);
+    check('그다음 누른 곳으로 드론이 간다 (횟수 1 줄어듦)', sp.type === 'support' && sp.ok && Tc.mode === null && w.mission.support.recon.charges === left - 1 && w.drones.some((d) => d.team === 'player'));
+    check('준비가 안 된 드론(대기 중·이 미션에 없음)은 고르는 상태로 들어가지 않는다', !Tc.command('recon').ok && Tc.mode === null && !Tc.command('strike').ok && Tc.mode === null);
+    Tc.selectAll();
+    applyDamage(w, a, 99999);
+    Tc.prune();
+    check('격파된 부대는 선택에서 빠진다', !Tc.selected.has(a.id) && Tc.selected.size === myUnits(w).length);
+    check('하늘(땅이 아닌 곳)을 누르면 아무 일도 없다', Tc.tap(null).type === 'none');
+  }
+
+  // ── 전술 지휘 봇: 네 미션을 모두 깬다 (지휘만으로 — 전진 → 적이 없어지면 기지로) ──
+  {
+    const results = [];
+    let slow = 0;
+    for (let n = 1; n <= MISSION_COUNT; n++) {
+      const w = tac(n, { seed: 5 });
+      autoDeploy(w); startBattle(w);
+      const M = w.mission;
+      let moved = false, step = 0, kinds = new Set();
+      const t0 = performance.now();
+      while (M.time < 420 && w.state === 'playing') {
+        if (M.kind === 'capture') {
+          if (step === 180) setOrder(w, 'advance');
+          if (step % 300 === 0 && step > 0) {
+            const live = w.enemies.filter((e) => e.alive);
+            const at = live.find((e) => e.enemyType === 'atgun') || live[0];
+            if (at) callSupport(w, 'strike', [at.x, 0, at.z]).ok || callSupport(w, 'recon', [at.x, 0, at.z]);
+            const near = live.filter((e) => Math.hypot(e.x - M.base.x, e.z - M.base.z) < 40);
+            if (M.time > 20 && !near.length) { orderMove(w, myUnits(w).map((u) => u.id), M.base.x, M.base.z); moved = true; }
+            else if (near.length && moved) { moved = false; setOrder(w, 'advance'); }
+          }
+        }
+        stepWorld(w, {}, DT);
+        for (const e of w.events) kinds.add(e.type);
+        w.events.length = 0; step++;
+      }
+      slow = Math.max(slow, (performance.now() - t0) / step);
+      results.push({ n, state: w.state, t: Math.round(M.time), stars: M.result ? M.result.stars : 0, losses: M.losses, kinds });
+    }
+    check('전술 지휘 봇이 미션 1~4 를 모두 깬다', results.every((r) => r.state === 'won' && r.stars >= 1), results.map((r) => `m${r.n} ${r.state} ${r.t}초 ★${r.stars} 손실 ${r.losses}`).join(' · '));
+    check('미션 1 은 쉽다: 봇이 손실 1 이하로 2분 안에 깬다', results[0].losses <= 1 && results[0].t <= 120, `${results[0].t}초 손실 ${results[0].losses}`);
+    check(`길찾기를 써도 한 스텝이 가볍다 (가장 느린 미션 평균 ${slow.toFixed(3)}ms ≤ 2ms)`, slow <= 2);
+    // 소리: 전술 전투에서 나오는 모든 사건이 아는 효과음으로만 바뀐다
+    const ear = { x: 0, z: 0, yaw: 0, playerId: 1, tactical: true, distMul: CONFIG.audio.tacticalDist };
+    const all = new Set(results.flatMap((r) => [...r.kinds]));
+    const bad = [];
+    for (const type of all) for (const ev of [{ type, pos: [10, 1, 20], team: 'player', kind: 'ally', why: 'wiped', won: false, dmg: 30, id: 1 }, { type, pos: [10, 1, 20], team: 'enemy', kind: 'enemy', soft: true, dmg: 30, id: 2 }]) {
+      for (const c of cuesFor(ev, ear)) if (!CUES.includes(c.cue) || !(c.vol > 0 && c.vol <= 1) || Math.abs(c.pan) > 1) bad.push(`${type}:${c.cue}`);
+    }
+    check('전술 전투의 모든 사건이 아는 효과음·정상 크기로 바뀐다', bad.length === 0 && all.has('unitOrder') && all.has('convoy') && all.has('destroyed'), bad.join(' '));
+    const cue = (ev) => (cuesFor(ev, ear)[0] || {}).cue;
+    check('지휘 전차가 맞아도 다른 부대와 같은 소리 (화면 전체가 울리는 「내가 맞았다」 소리는 없다)',
+      cue({ type: 'hit', id: 1, pos: [0, 1, 10] }) === 'clang' && cuesFor({ type: 'playerHit', dmg: 40 }, ear).length === 0 && vibrateFor({ type: 'playerHit', dmg: 40 }, ear) === 0);
+    check('명령·행렬 등장·놓침에 소리가 난다', cue({ type: 'unitOrder', kind: 'move', n: 2 }) === 'order' && cue({ type: 'convoy' }) === 'warn' && cue({ type: 'escaped' }) === 'warn');
+    check('전술 지휘에서는 내 부대의 포성도 거리만큼 (화면이 보는 곳 기준), 보병은 폭발음이 없다',
+      cue({ type: 'fire', player: true, team: 'player', pos: [0, 2, 10] }) === 'fire' && cuesFor({ type: 'fire', player: true, team: 'player', pos: [0, 2, 10] }, ear)[0].vol > cuesFor({ type: 'fire', player: true, team: 'player', pos: [0, 2, 150] }, ear)[0].vol
+      && cuesFor({ type: 'destroyed', team: 'enemy', kind: 'enemy', soft: true, pos: [0, 1, 10] }, ear).every((c) => c.cue !== 'destroyed'));
+  }
+
+  // ── 화면: 나무숲 · 테마 · 필요한 화면 요소 ──
+  {
+    const Wd = CONFIG.look.woods, tol = Wd.jitter + 0.01;
+    let ok = true, total = 0, onRoad = 0, heavy = 0;
+    for (let n = 1; n <= MISSION_COUNT; n++) {
+      const w = tac(n), spots = SC.treeSpots(w.woods, w.roads);
+      total += spots.length;
+      if (spots.length > Wd.maxTrees) ok = false;
+      for (const s of spots) {
+        if (!inWoods(w.woods.map((v) => ({ ...v, hw: v.hw + tol, hl: v.hl + tol })), s.x, s.z)) ok = false;
+        if (w.roads.some(([rx, rz, rw, rl, yaw = 0]) => { const dx = s.x - rx, dz = s.z - rz, c = Math.cos(yaw), sn = Math.sin(yaw); return Math.abs(dx * c - dz * sn) <= rw / 2 && Math.abs(dx * sn + dz * c) <= rl / 2; })) onRoad++;
+      }
+      const built = SC.buildWoods({ add() {} }, w.woods, SC.lookFor(w.mission.theme), w.roads);
+      heavy = Math.max(heavy, built ? built.triangles : 0);
+      if ((w.woods.length > 0) !== !!built) ok = false;
+    }
+    check(`나무는 숲 구역 안에만, 길 위에는 서지 않는다 (모두 ${total}그루)`, ok && total > 100 && onRoad === 0, `길 위 ${onRoad}`);
+    check(`나무숲 삼각형 ${heavy} — 배경 상한의 1/4 안`, heavy > 0 && heavy <= CONFIG.perf.sceneryTriangles / 4);
+    const th = CONFIG.look.themes;
+    check('전장 테마: 사막 · 설원 (미션 2·4 는 설원)', !!th.desert && !!th.snow && SC.lookFor('snow').name === 'snow' && SC.lookFor(undefined).name === 'desert'
+      && CONFIG.missions.list.map((m) => m.theme).join() === 'desert,snow,desert,snow');
+    check('폭발·연기 숫자가 config.look.fx 에 있고, 연기 기둥 수에 상한이 있다', CONFIG.look.fx.column.max <= 8 && CONFIG.look.fx.column.time >= 20 && CONFIG.look.fx.fireball.count > 0 && CONFIG.look.fx.decals <= 64);
+    // 화면 요소: 코드가 찾는 id 가 index.html 에 모두 있다 (하나라도 없으면 화면이 뜨지 않는다)
+    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    const missing = [];
+    for (const f of ['ui.js', 'missionui.js', 'main.js']) {
+      const src = readFileSync(new URL(`../js/${f}`, import.meta.url), 'utf8');
+      for (const m of src.matchAll(/\$\('([A-Za-z0-9_]+)'\)/g)) if (!html.includes(`id="${m[1]}"`)) missing.push(`${f}:${m[1]}`);
+    }
+    check('코드가 찾는 화면 요소(id)가 index.html 에 모두 있다', missing.length === 0, missing.join(' '));
+    check('탱크 시점 화면(조준선·조이스틱·발사 버튼)은 없앴다', !/id="(crosshair|touch|tFire|stickZone|radar|ammoBox)"/.test(html) && ['all', 'advance', 'stop', 'recon', 'strike'].every((k) => html.includes(`data-cmd="${k}"`)));
+    const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+    check('게임은 전술 지휘로 시작한다 (main.js)', /createWorld\(\{[^}]*tactical: true/s.test(main) && main.includes("createTactics(world)"));
   }
 }
 

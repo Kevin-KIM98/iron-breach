@@ -59,8 +59,48 @@ export function skyPixel(dir, sunDir, noise, K = CONFIG.look.sky) {
   return [r, g, bl];
 }
 
-export function buildSky(scene, sunOff) {
-  const K = CONFIG.look.sky, W = K.w, H = K.h;
+// 전장 모습: 기본(사막) 숫자 위에 테마(config.look.themes)의 숫자를 덮어쓴 것
+export function lookFor(theme) {
+  const L = CONFIG.look, T = L.themes[theme] || L.themes.desert;
+  return { ...T, name: L.themes[theme] ? theme : 'desert', ground: { ...L.ground, ...T.ground }, road: { ...L.road, ...T.road }, sky: { ...L.sky, ...T.sky },
+    dunes: { ...L.scenery.dunes, ...T.dunes } };
+}
+// 눈밭 무늬 (받아 오는 그림 없이 그린다): 흰 눈 + 얼룩 + 밭고랑 줄. 이어 붙여도 이음매가 안 보이게 가장자리를 넘는 점은 반대쪽에도 찍는다
+let snowTex = null;
+function snowTile(look) {
+  if (snowTex) return snowTex;
+  const N = 256, c = document.createElement('canvas'); c.width = c.height = N;
+  const x = c.getContext('2d'), r = seeded(321), F = look.furrow;
+  x.fillStyle = '#ffffff'; x.fillRect(0, 0, N, N);
+  const dot = (px, py, rad, col) => {
+    x.fillStyle = col;
+    for (const ox of [-N, 0, N]) for (const oy of [-N, 0, N]) { x.beginPath(); x.arc(px + ox, py + oy, rad, 0, 6.3); x.fill(); }
+  };
+  for (let i = 0; i < 90; i++) dot(r() * N, r() * N, 8 + r() * 22, `rgba(${190 + r() * 30 | 0},${200 + r() * 30 | 0},${222 + r() * 20 | 0},.10)`);
+  if (F) {
+    x.strokeStyle = F.color; x.lineWidth = F.width;
+    for (let i = 0; i < F.lines; i++) {
+      const y0 = (i + 0.5) * N / F.lines;
+      x.beginPath();
+      for (let px = 0; px <= N; px += 8) x.lineTo(px, y0 + Math.sin(px / N * Math.PI * 4 + i) * 1.6);
+      x.stroke();
+    }
+  }
+  for (let i = 0; i < 500; i++) dot(r() * N, r() * N, 0.6 + r() * 1.3, r() < 0.5 ? 'rgba(140,150,168,.20)' : 'rgba(255,255,255,.7)');
+  snowTex = new THREE.CanvasTexture(c);
+  snowTex.colorSpace = THREE.SRGBColorSpace;
+  return snowTex;
+}
+// 땅 무늬를 재질에 붙인다: 그림 파일(url) 또는 기기에서 그린 눈밭
+function groundTile(mat, look, repeat, aniso) {
+  if (look.ground.url) return applyTile(mat, look.ground.url, repeat, aniso);
+  const tex = snowTile(look).clone();
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(repeat, repeat); tex.anisotropy = aniso; tex.needsUpdate = true;
+  mat.map = tex;
+}
+
+export function buildSky(scene, sunOff, K = CONFIG.look.sky) {
+  const W = K.w, H = K.h;
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const ctx = c.getContext('2d');
   const img = ctx.createImageData(W, H), px = img.data;
@@ -99,16 +139,17 @@ export function applyTile(mat, url, repeat, aniso) {
 }
 
 // ── 땅: 모래 타일 위에 큰 얼룩(밝기 차이)을 입혀 같은 무늬가 반복돼 보이지 않게 ──
-export function buildGround(scene, aniso) {
-  const G = CONFIG.look.ground, S = CONFIG.look.scenery, size = 900;
+export function buildGround(scene, aniso, look = lookFor('desert')) {
+  const G = look.ground, S = CONFIG.look.scenery, size = 900;
   const mat = new THREE.MeshStandardMaterial({ color: G.color, roughness: 1, vertexColors: true });
-  applyTile(mat, G.url, size / G.tile, aniso);
+  groundTile(mat, look, size / G.tile, aniso);
+  const warm = look.name === 'desert' ? 1 : 0;       // 사막: 어두운 곳은 살짝 붉게. 눈밭: 어두운 곳은 살짝 푸르게
   const geo = new THREE.PlaneGeometry(size, size, S.groundSeg, S.groundSeg).rotateX(-Math.PI / 2);
   const pos = geo.attributes.position, col = new Float32Array(pos.count * 3), noise = makeNoise(77);
   for (let i = 0; i < pos.count; i++) {
     const n = noise(pos.getX(i) / 55 + 40, pos.getZ(i) / 55 + 40, 3) - 0.5;
     const k = 1 + n * 2 * S.groundVar;
-    col[i * 3] = k; col[i * 3 + 1] = k * (1 - n * 0.06); col[i * 3 + 2] = k * (1 - n * 0.14);     // 어두운 곳은 살짝 붉게
+    col[i * 3] = warm ? k : k * (1 + n * 0.06); col[i * 3 + 1] = warm ? k * (1 - n * 0.06) : k; col[i * 3 + 2] = warm ? k * (1 - n * 0.14) : k * (1 - n * 0.05);
   }
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   const ground = new THREE.Mesh(geo, mat);
@@ -126,11 +167,11 @@ export function duneSpots(H) {
     return { x: x + (r() - 0.5) * 6, z: z + (r() - 0.5) * 6, sx: (D.minR + r() * (D.maxR - D.minR)) * far, sy: (D.minH + r() * (D.maxH - D.minH)) * far, sz: (D.minR + r() * (D.maxR - D.minR)) * far, turn: r() * Math.PI };
   });
 }
-export function buildDunes(scene, H, aniso) {
-  const D = CONFIG.look.scenery.dunes, G = CONFIG.look.ground;
+export function buildDunes(scene, H, aniso, look = lookFor('desert')) {
+  const D = look.dunes;
   const geo = new THREE.SphereGeometry(1, D.segW, D.segH, 0, Math.PI * 2, 0, Math.PI / 2);
   const mat = new THREE.MeshStandardMaterial({ color: D.color, roughness: 1 });
-  applyTile(mat, G.url, D.tile, aniso);
+  groundTile(mat, look, D.tile, aniso);
   const pts = duneSpots(H), inst = new THREE.InstancedMesh(geo, mat, pts.length), o = new THREE.Object3D();
   pts.forEach((p, i) => {
     o.position.set(p.x, -0.4, p.z); o.scale.set(p.sx, p.sy, p.sz); o.rotation.y = p.turn;
@@ -382,7 +423,78 @@ export function pebbleSpots(half, roads) {
   }
   return out;
 }
-export function buildDebris(scene, world) {
+// ── 숲: 침엽수를 숲 구역(world.woods) 안에 흩뿌린다 (전부 인스턴스 한 번에). 장식일 뿐 — 숨겨 주는 규칙은 js/sim ──
+// 나무 자리 (테스트에서도 쓴다): 구역 안의 격자를 조금씩 흩뜨린 점
+// roads 를 주면 길 위(길 폭 + roadGap)에는 나무를 세우지 않는다 (숲을 지나는 길)
+export function treeSpots(woods, roads = []) {
+  const Wd = CONFIG.look.woods, r = seeded(2024), out = [];
+  const onRoad = (x, z) => roads.some(([rx, rz, rw, rl, yaw = 0]) => {
+    const dx = x - rx, dz = z - rz, c = Math.cos(yaw), sn = Math.sin(yaw);
+    return Math.abs(dx * c - dz * sn) <= rw / 2 + Wd.roadGap && Math.abs(dx * sn + dz * c) <= rl / 2 + Wd.roadGap;
+  });
+  for (const w of woods) {
+    const c = Math.cos(w.yaw), sn = Math.sin(w.yaw);
+    const nx = Math.max(1, Math.round(w.hw * 2 / Wd.spacing)), nz = Math.max(1, Math.round(w.hl * 2 / Wd.spacing));
+    for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+      const lx = clampTo(-w.hw + (i + 0.5) * (w.hw * 2 / nx) + (r() - 0.5) * 2 * Wd.jitter, w.hw), lz = clampTo(-w.hl + (j + 0.5) * (w.hl * 2 / nz) + (r() - 0.5) * 2 * Wd.jitter, w.hl);
+      const h = Wd.minH + r() * (Wd.maxH - Wd.minH);
+      const x = w.x + lx * c + lz * sn, z = w.z - lx * sn + lz * c, turn = r() * 6.28, tone = r();
+      if (out.length < Wd.maxTrees && !onRoad(x, z)) out.push({ x, z, h, turn, tone });
+    }
+  }
+  return out;
+}
+const clampTo = (v, m) => Math.max(-m, Math.min(m, v));
+export function buildWoods(scene, woods, look = lookFor('desert'), roads = []) {
+  if (!woods || !woods.length) return null;
+  const Wd = CONFIG.look.woods, spots = treeSpots(woods, roads), snowy = look.name === 'snow';
+  // 나무 하나: 줄기 + 원뿔 3단 (높이 1 · 아래 반지름 1 기준 → 인스턴스마다 늘린다). 눈밭에서는 잎 위쪽이 하얗다
+  const pos = [], nor = [], col = [], cTrunk = new THREE.Color(Wd.trunk), cLeaf = new THREE.Color(Wd.leaf), cSnow = new THREE.Color(Wd.snowLeaf), c = new THREE.Color();
+  const add = (geo, paint) => {
+    const g = geo.toNonIndexed(), P = g.attributes.position.array, Nn = g.attributes.normal.array;
+    for (let i = 0; i < P.length; i += 3) {
+      pos.push(P[i], P[i + 1], P[i + 2]); nor.push(Nn[i], Nn[i + 1], Nn[i + 2]);
+      paint(P[i + 1], Nn[i + 1]); col.push(c.r, c.g, c.b);
+    }
+  };
+  add(new THREE.CylinderGeometry(0.09, 0.13, 0.28, 5, 1, true).translate(0, 0.14, 0), () => c.copy(cTrunk));
+  [[0.2, 0.5, 1], [0.42, 0.74, 0.74], [0.64, 1, 0.46]].forEach(([y0, y1, rad]) => {
+    add(new THREE.ConeGeometry(rad, y1 - y0, 7, 1, true).translate(0, (y0 + y1) / 2, 0), (y) => {
+      const k = (y - y0) / (y1 - y0);
+      c.copy(cLeaf).multiplyScalar(0.8 + k * 0.35);
+      if (snowy) c.lerp(cSnow, Math.min(1, 0.25 + k * 0.75));
+    });
+  });
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const inst = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true, side: THREE.DoubleSide }), Math.max(1, spots.length));
+  const o = new THREE.Object3D(), tint = new THREE.Color();
+  spots.forEach((s, i) => {
+    o.position.set(s.x, 0, s.z); o.rotation.set(0, s.turn, 0);
+    const rad = Wd.radius * (0.8 + s.tone * 0.4) * (s.h / Wd.maxH + 0.25);
+    o.scale.set(rad, s.h, rad); o.updateMatrix(); inst.setMatrixAt(i, o.matrix);
+    inst.setColorAt(i, tint.setScalar(0.85 + s.tone * 0.3));
+  });
+  inst.castShadow = true; inst.receiveShadow = true;
+  scene.add(inst);
+  // 숲 바닥: 구역이 어디까지인지 보이게 살짝 어둡게 (전부 한 덩어리)
+  const fp = [];
+  woods.forEach((w, i) => {
+    const cs = Math.cos(w.yaw), sn = Math.sin(w.yaw), y = 0.035 + i * 0.0005;
+    const pt = (lx, lz) => [w.x + lx * cs + lz * sn, y, w.z - lx * sn + lz * cs];
+    const a = pt(-w.hw, -w.hl), b = pt(-w.hw, w.hl), d = pt(w.hw, w.hl), e = pt(w.hw, -w.hl);
+    fp.push(...a, ...b, ...d, ...a, ...d, ...e);
+  });
+  const fg = new THREE.BufferGeometry();
+  fg.setAttribute('position', new THREE.Float32BufferAttribute(fp, 3));
+  const floor = new THREE.Mesh(fg, new THREE.MeshBasicMaterial({ color: Wd.floor, transparent: true, opacity: Wd.floorOpacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+  scene.add(floor);
+  return { inst, floor, count: spots.length, triangles: (pos.length / 9) * spots.length + woods.length * 2 };
+}
+
+export function buildDebris(scene, world, look = lookFor('desert')) {
   const S = CONFIG.look.scenery, o = new THREE.Object3D(), c = new THREE.Color();
   const stones = pebbleSpots(world.half, world.roads);
   // 벽 밑 잔해: 벽 양쪽 바닥에 벽돌 조각
@@ -399,7 +511,7 @@ export function buildDebris(scene, world) {
     o.position.set(p.x, p.size * 0.25, p.z); o.rotation.set(p.turn, p.turn * 1.7, p.turn * 0.6);
     o.scale.set(p.size * 1.2, p.size * 0.7, p.size);
     o.updateMatrix(); inst.setMatrixAt(i, o.matrix);
-    if (i < stones.length) c.setHex(0x9a876c).multiplyScalar(0.8 + p.tone * 0.45);
+    if (i < stones.length) c.setHex(look.pebble).multiplyScalar(0.8 + p.tone * 0.45);
     else c.setHex(CONFIG.look.wall.color).multiplyScalar(0.62 + p.tone * 0.35);
     inst.setColorAt(i, c);
   });
@@ -423,6 +535,6 @@ export function buildDebris(scene, world) {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    scene.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: S.scorchOpacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 })));
+    scene.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: look.scorchOpacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 })));
   }
 }

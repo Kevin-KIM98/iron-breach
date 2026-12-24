@@ -95,6 +95,7 @@ export const CONFIG = {
     engineVol: 0.15, trackVol: 0.05, droneVol: 0.2,
     enginePitch: { light: 1.25, medium: 1.0, heavy: 0.8 },   // 탱크별 엔진 음높이
     vibrate: { fire: 25, hit: 45, hitEnemy: 18, kill: [0, 45, 40, 90] },  // 폰 진동 길이(ms) — 안드로이드만 지원. hitEnemy = 내가 맞혔을 때, kill = 격파(쉬었다 한 번 더)
+    tacticalDist: 0.45,                  // 전술 지휘: 화면이 보는 곳에서의 거리에 곱한다 (멀리 내려다보므로 가깝게 듣는다)
   },
 
   // ── M4: 표면 텍스처 (Higgsfield 로 만든 이음새 없는 타일). tile = 타일 한 장이 덮는 길이(m)
@@ -137,6 +138,33 @@ export const CONFIG = {
       wreck: 0x6e6862,                                // 격파된 실사풍 모델에 곱하는 그을음 색
       subModel: 'light',                              // 보스 보조 포탑으로 줄여 쓰는 모델
     },
+    // 전장 모습(미션마다 config.missions.list 의 theme). 적지 않은 것은 위의 기본(사막) 숫자 그대로
+    // sun = 해가 있는 쪽 [x, y, z] (낮을수록 그림자가 길다), hemi = [하늘빛, 땅빛, 세기], dust = 포탄이 땅에 떨어질 때 튀는 색, dirt = 그 밑의 흙
+    // track = 무한궤도 자국 [색, 진하기], fog = 전술 시점의 안개 [가까이, 멀리] (m)
+    themes: {
+      desert: { sun: [55, 95, -35], sunColor: 0xffe8c4, sunPower: 2.4, hemi: [0xffeccf, 0x8a6840, 1.1], dust: 0xc4a77a, dirt: 0x8a6c48, track: [0x4a3a26, 0.32],
+        fog: [170, 520], pebble: 0x9a876c, scorchOpacity: 0.34 },
+      snow: { sun: [78, 50, -40], sunColor: 0xfff0dc, sunPower: 2.6, hemi: [0xe6eeff, 0x8d96a6, 1.05], dust: 0xf3f6fa, dirt: 0x5e4c3c, track: [0x7b8590, 0.5],
+        fog: [170, 520], pebble: 0x8b9199, scorchOpacity: 0.62, fire: 'solid',     // fire: 'solid' = 불꽃을 색 그대로 그린다 (밝은 눈밭에서는 더하는 빛이 안 보인다)
+        ground: { url: null, tile: 30, color: 0xe6ebf1 },                 // url: null = 눈밭 무늬를 기기에서 그린다 (밭고랑 줄무늬)
+        road: { url: 'textures/road.jpg', tile: 10, color: 0x8f8579 },
+        sky: { horizon: 0xdbe3ea, mid: 0xcfd9e4, zenith: 0x8ea4bd, sun: 0xfff6e6, cloud: 0xf6f8fb, cloudShade: 0xb9c2cd, cloudCover: 0.62, cloudAmount: 0.9, sunGlow: 0.35 },
+        dunes: { color: 0xe2e8ee }, furrow: { lines: 6, color: 'rgba(118,104,92,.30)', width: 5 } },                 // 밭고랑: 무늬 한 장의 줄 수 · 색 · 굵기(px)
+    },
+    // 숲의 나무 (장식 — 숨겨 주는 규칙은 config.woods): 나무 사이 간격·흩뜨림(m), 높이, 아래쪽 반지름, 색(줄기·잎·눈 얹힌 잎), 숲 바닥 색·진하기
+    woods: { spacing: 4.8, jitter: 1.7, minH: 5.5, maxH: 9, radius: 1.75, trunk: 0x4a3a2a, leaf: 0x2e4a36, snowLeaf: 0xe2eaf0, floor: 0x33402f, floorOpacity: 0.3, maxTrees: 420, roadGap: 1.5 },     // roadGap = 길 가장자리에서 이만큼(m)은 나무를 세우지 않는다
+    // 폭발·연기 연출 (전술 시점에서 멀리서도 보이게 크게)
+    fx: {
+      fireball: { count: 18, size: 3.4, rise: 8, life: 1.7 },            // 격파: 솟아오르는 불덩이 (수 · 크기 m · 오르는 속도 · 지속 초)
+      jet: { time: 1.6, rate: 26, speed: 20, size: 1.7 },                // 격파 직후 위로 뿜는 불기둥 (지속 초 · 초당 수 · 속도 · 크기)
+      column: { time: 45, rate: 2.2, size: 3.4, rise: 4.2, life: 6.5, wind: [1.6, 0.5], max: 6 },   // 잔해의 검은 연기 기둥 (지속 초 · 초당 수 · 크기 · 오르는 속도 · 한 덩이 수명 · 바람 · 동시에 타는 잔해 수)
+      burst: { debris: 10, plume: 5, size: 1.5, height: 11 },            // 빗나간 포탄: 눈·흙이 솟는다
+      decals: 48, crater: 3.2, wreckScorch: 8,                           // 땅에 남는 그을음 자국: 수 · 포탄 자국 지름 · 격파 자국 지름 (m)
+      flashes: 6,                                                        // 동시에 보이는 포구 화염 수
+      shell: { len: 5, width: 2.6, mine: 0xfff0b0, enemy: 0xff8a5a },    // 포탄 궤적 (길이 배수 · 굵기 배수 · 내 편 색 · 적 색)
+    },
+    // 전술 시점의 화면 표시: 선택 고리 · 이동 표시 · 공격 표시 · 숨은 내 부대(숲 안) 고리 색
+    tactics: { selColor: 0x7dff9a, selWidth: 0.35, moveColor: 0x7dff9a, attackColor: 0xff5a3c, hiddenColor: 0x5ad0ff, markTime: 1.6 },
     // 기지 탈환 미션의 화면 표시 (장식): 기지 고리·깃발·빛기둥, 정찰 범위, 집중 사격 표시, 드론 불빛
     mission: {
       enemyColor: 0xff5a3c, ownColor: 0x6dff8a,       // 기지 색: 적의 것 → 점령할수록 우리 색
@@ -156,7 +184,7 @@ export const CONFIG = {
     minPitch: -25, maxPitch: 35,
   },
 
-  perf: { maxParticles: 300, trackMarks: 200, maxTracers: 60, maxCalls: 250, maxTriangles: 400000, tankTriangles: 9000, modelOverhang: 0.4,
+  perf: { maxParticles: 300, trackMarks: 600, maxTracers: 60, maxCalls: 250, maxTriangles: 400000, tankTriangles: 9000, modelOverhang: 0.4,
     propTriangles: 4000, sceneryTriangles: 110000,   // 통짜 모델(바위·폐허·드론) 1개 · 배경 전체(땅·언덕·바위·폐허·벽·잔돌)의 삼각형 상한
     fpsInterval: 0.5, fpsWarn: 30 },   // ?fps 표시: 0.5초마다 갱신, 30 아래면 주황색
 
@@ -172,6 +200,8 @@ export const CONFIG = {
       sight: 120, range: 60, scrap: 40, frontRicochet: 60 },
     atgun: { name: '대전차포', body: 'atgun', hp: 200, damage: 60, reload: 4.0, maxSpeed: 0, turnRate: 0, turretRate: 40,
       sight: 150, range: 150, scrap: 30, warn: 1.0 },
+    inf: { name: '적 보병', body: 'inf', hp: 120, damage: 30, reload: 5.0, maxSpeed: 4, turnRate: 240, turretRate: 240,
+      sight: 70, range: 45, scrap: 8 },
     boss: { name: '요새전차', body: 'boss', hp: 1200, damage: 80, reload: 3.0, maxSpeed: 4, turnRate: 14, turretRate: 28,
       sight: 120, range: 70, scrap: 200,
       aimErrMul: 1.5 },      // 조준 오차 배수 (보스 포탑 3개 모두) — 클수록 덜 맞는다. 난이도 조정: 처음 1.0
@@ -208,6 +238,16 @@ export const CONFIG = {
     gunLength: 3.4,
   },
 
+  // 보병 분대(아군·적 공용): 사람 men 명이 한 덩어리로 움직인다. soft = 장갑 없음(도탄·정면 감쇠 없음), 격파돼도 잔해가 길을 막지 않는다
+  // hull = 분대 전체의 판정 상자, turret·gunLength = 대전차 로켓이 나가는 자리
+  infBody: {
+    hp: 160, damage: 45, reload: 5, maxSpeed: 4.5, reverseSpeed: 2.5, accel: 20, brake: 30,
+    turnRate: 240, turretRate: 240, gunPitchRate: 60, gunMinPitch: -10, gunMaxPitch: 25, radius: 1.5,
+    hull: { w: 2.4, h: 1.7, l: 2.4, y: 0.85 },
+    turret: { w: 0.5, h: 0.3, l: 0.5, y: 1.5, back: 0 },
+    gunLength: 0.9, soft: true, men: 4,
+  },
+
   ai: {
     losInterval: 0.2,       // 시야 확인 주기(초)
     alertTime: 6,           // 놓친 뒤 마지막 위치를 기억하는 시간
@@ -239,6 +279,8 @@ export const CONFIG = {
         sight: 90, range: 95, aimErr: 5 },
       heavy: { name: '중전차', role: '뒤에서 원거리 사격', body: 'heavy', cost: 3, hp: 600, damage: 55, reload: 4.0, maxSpeed: 6, turnRate: 32, turretRate: 32,
         sight: 75, range: 140, aimErr: 3.5 },
+      inf: { name: '보병 분대', role: '숲에 숨어 가까이서 기습', body: 'inf', cost: 1, hp: 160, damage: 45, reload: 5.0, maxSpeed: 4.5, turnRate: 240, turretRate: 240,
+        sight: 80, range: 50, aimErr: 5 },
     },
     react: 1.0, lead: 0.8,       // 발견 후 첫 발사까지(초) · 움직이는 적을 예측 조준하는 비율
     enemyAimMul: 0.6,            // 적이 아군을 쏠 때의 조준 오차 배수 (난이도의 큰 오차는 내 탱크를 봐주는 숫자라서, 아군에게는 더 잘 맞힌다)
@@ -255,18 +297,44 @@ export const CONFIG = {
   // reward = 기본 보상 스크랩, starBonus = 별 하나당 추가, starLosses·starTime = 별을 주는 아군 손실 상한·시간(초)
   missions: {
     maxAllies: 6, maxEnemies: 12,        // 화면에 동시에 나오는 상한 (성능)
+    // 매복 미션의 적 행렬: 길을 따라 가는 속도(m/s) · 길목 도착 판정(m) · 들어오는 곳이 막혔을 때 기다리는 거리(m)
+    convoy: { speed: 6, reach: 7, gap: 9 },
     capture: { radius: 16, time: 10, decay: 0.04 },   // 기지 원 반지름(m) · 가득 채우는 시간(초) · 원 밖에서 초당 줄어드는 비율
     guard: { leash: 30, scoutLeash: 60, postStop: 3, rally: 0.5 },   // 적이 자기 자리에서 나오는 거리(주력·중전차 / 정찰) · 자리 도착 판정 · 점령당할 때 모이는 곳(기지 반지름 비율)
     repeatMul: 0.5,                      // 이미 깬 미션을 다시 깨면 보상에 곱한다
     list: [
-      { name: '전초 기지', sub: '정찰대가 지키는 작은 기지. 배치와 점령을 익힌다', deploy: 4, support: { recon: 0, strike: 0 }, diff: 1,
+      // kind: 'capture' 적 기지 점령 | 'ambush' 길을 따라오는 적 행렬을 막는다 (maxEscape 대까지는 놓쳐도 된다 — 한 대도 안 놓치면 별 하나)
+      // theme: 전장 모습 (config.look.themes)
+      { name: '전초 기지', sub: '정찰대가 지키는 작은 기지. 부대 이동과 점령을 익힌다', kind: 'capture', theme: 'desert', deploy: 4, support: { recon: 0, strike: 0 }, diff: 1,
         reward: 120, starBonus: 40, starLosses: 1, starTime: 240 },
-      { name: '폐허 방어선', sub: '폐허 뒤에 숨은 방어선. 정찰 드론으로 먼저 찾는다', deploy: 5, support: { recon: 2, strike: 0 }, diff: 2,
+      { name: '설원 매복', sub: '눈 덮인 들판을 지나는 적 전차 행렬. 나무숲에 숨어 기습한다', kind: 'ambush', theme: 'snow', deploy: 6, support: { recon: 1, strike: 1 }, diff: 1,
+        reward: 160, starBonus: 50, starLosses: 1, starTime: 0, maxEscape: 2 },
+      { name: '폐허 방어선', sub: '폐허 뒤에 숨은 방어선. 정찰 드론으로 먼저 찾는다', kind: 'capture', theme: 'desert', deploy: 5, support: { recon: 2, strike: 0 }, diff: 2,
         reward: 180, starBonus: 60, starLosses: 1, starTime: 300 },
-      { name: '포대 고지', sub: '대전차포 3문이 길목을 지킨다. 자폭 드론으로 포대를 먼저 없앤다', deploy: 6, support: { recon: 2, strike: 2 }, diff: 3,
+      { name: '포대 고지', sub: '눈 덮인 고지의 대전차포 3문. 자폭 드론으로 포대를 먼저 없앤다', kind: 'capture', theme: 'snow', deploy: 6, support: { recon: 2, strike: 2 }, diff: 3,
         reward: 260, starBonus: 80, starLosses: 2, starTime: 360 },
     ],
   },
+
+  // ── 전술 지휘 (기획서 ⑭): 위에서 내려다보며 내 부대(지휘 전차 + 배치한 전차·보병)를 눌러서 지휘한다 ──
+  tactics: {
+    command: { sight: 110, range: 110, aimErr: 2.5 },   // 지휘 전차(정비소에서 고르고 강화하는 내 탱크)가 스스로 싸울 때의 시야·사거리·조준 오차(°)
+    moveStop: 2.5, formation: 8,     // 이동 명령: 도착 판정(m) · 여러 부대가 같이 갈 때 서로 벌리는 간격(m)
+    attackStop: 0.85,                // 공격 명령: 사거리의 이 비율 안에 들어가 적이 보이면 멈춰서 쏜다
+    // 카메라: 위에서 비스듬히 내려다본다. pitch = 내려다보는 각도(°), dist = 거리(m, 두 손가락·휠로 min~max), panKey = 키보드로 미는 속도(화면 높이/초)
+    // lead = 전투를 시작할 때 맨 뒤 부대보다 얼마나 앞(적 쪽)을 보는가 (거리의 비율 — 맨 뒤 부대가 화면 아래쪽 1/4 쯤에 온다)
+    camera: { fov: 40, pitch: 57, dist: 120, minDist: 55, maxDist: 230, panKey: 0.9, wheel: 0.0012, lead: 0.23 },
+    pick: { unit: 30, enemy: 34 },   // 화면을 눌렀을 때 이 거리(px) 안의 부대·적을 고른다
+    aimErrMul: 2.6, enemyAimMul: 0.4,   // 조준 오차 배수: 내 부대(빗나간 포탄이 눈·흙을 튀긴다) · 적 (config.difficulty 의 오차에 곱한다)
+    fireSpot: 3,                     // 포를 쏜 적은 이 시간(초) 동안 드러난다
+    escapeSpot: 2,                   // (화면) 적이 빠져나갈 때 표시가 남는 시간
+  },
+  // 길찾기(내 부대의 이동 명령): cell = 칸 크기(m), pad = 벽·바위에서 띄우는 거리(m), reach = 길목 도착 판정(m), replan = 움직이는 목표를 쫓을 때 길을 다시 찾는 간격(초)·거리(m)
+  // giveUp = 도착점 가까이에서 이 시간(초) 동안 못 움직이면 그 자리에 선다 (다른 부대가 먼저 차지한 자리)
+  path: { cell: 4, pad: 2.8, reach: 4.5, replan: 1.5, replanDist: 8, giveUp: 2.5 },
+  // 숲(나무 줄): 안에 있는 부대는 포를 쏘기 전까지 sight m 안까지 다가온 상대에게만 보인다 (보병은 softSight). 쏘면 reveal 초 동안 드러난다
+  // 포탄과 이동은 막지 않는다. openSoftMul = 숲 밖 보병이 보이는 거리 배수 (작아서 덜 보인다)
+  woods: { reveal: 6, sight: 22, softSight: 12, openSoftMul: 0.7 },
 
   // 드론 지원 (내가 조준한 곳으로 보낸다). cooldown = 재사용 대기(초)
   support: {

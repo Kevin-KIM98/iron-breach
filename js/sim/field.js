@@ -1,13 +1,16 @@
 // 전장에 놓인 것: 보급 상자(수리·탄약) · 스크랩 (가까이 가면 줍는다)
 import { CONFIG } from '../config.js';
-import { emit } from './core.js';
+import { emit, myUnits } from './core.js';
 
 export function updatePickups(world) {
-  const p = world.player;
-  if (!p.alive || !world.pickups.length) return;
+  if (!world.pickups.length) return;
+  // 전술 지휘: 내 부대 아무나 지나가면 그 부대가 줍는다
+  const units = world.tactical ? myUnits(world) : world.player.alive ? [world.player] : [];
+  if (!units.length) return;
   const R = CONFIG.pickups.radius;
   world.pickups = world.pickups.filter((k) => {
-    if (Math.hypot(k.x - p.x, k.z - p.z) > R + p.cfg.radius * 0.5) return true;
+    const p = units.find((u) => Math.hypot(k.x - u.x, k.z - u.z) <= R + u.cfg.radius * 0.5);
+    if (!p) return true;
     if (k.type === 'repair') {
       const heal = Math.round(p.maxHp * CONFIG.pickups.repair);
       p.hp = Math.min(p.maxHp, p.hp + heal);

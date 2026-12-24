@@ -1,26 +1,26 @@
 // 게임 시작점: 고정 타임스텝 루프 (시뮬레이션 60Hz, 화면은 가능한 만큼)
-// 흐름: 미션 선택(시작 화면) → 배치 → 전투·지휘 → 결과. 사격장은 바로 시작
+// 흐름: 미션 선택(시작 화면) → 배치 → 전투(위에서 내려다보며 부대를 지휘) → 결과
 import { CONFIG } from './config.js';
 import { DEG, clamp } from './sim/math.js';
-import { createWorld, stepWorld, castRay, predictImpact } from './sim/world.js';
+import { createWorld, stepWorld } from './sim/world.js';
+import { myUnits } from './sim/core.js';
 import { createRenderer } from './render.js';
-import { createInput, IS_TOUCH } from './input.js';
+import { createInput } from './input.js';
 import { createUI } from './ui.js';
 import { createMissionUI } from './missionui.js';
+import { createTactics } from './tactics.js';
 import { canShop, buy, swapTank } from './sim/shop.js';
-import { MISSION_COUNT, placeAlly, placeNext, clearDeploy, autoDeploy, startBattle, toggleOrder, callFocus, callSupport } from './sim/mission.js';
-import { assistAim, leadHint, nearestToAim } from './sim/aim.js';
+import { MISSION_COUNT, placeAlly, placeNext, clearDeploy, autoDeploy, startBattle, setOrder } from './sim/mission.js';
 import { createAudio } from './audio.js';
 import { createFpsMeter, fpsLine } from './fpsmeter.js';
 import { createGuard } from './guard.js';
 
 const params = new URLSearchParams(location.search);
 const TEST = params.has('test');
-const MODE = location.hash === '#range' ? 'range' : 'mission';
 const $ = (id) => document.getElementById(id);
-const overlay = $('overlay'), result = $('result');
+const overlay = $('overlay');
 
-// 이 기기에 저장: 스크랩 · 업그레이드 · 해금 · 미션별 별 · 조준 보정 켬/끔
+// 이 기기에 저장: 스크랩 · 업그레이드 · 해금 · 미션별 별
 const SAVE_KEY = 'ironbreach.save.v2', OLD_KEY = 'ironbreach.save.v1';
 const blankSave = () => ({ scrap: 0, upgrades: null, cmd: null, unlocked: [], tank: 'medium', stars: [], assist: null });
 function loadSave() {
@@ -35,7 +35,7 @@ function loadSave() {
       if (s.upgrades && typeof s.upgrades === 'object') out.upgrades = s.upgrades;
       if (s.cmd && typeof s.cmd === 'object') out.cmd = s.cmd;
       if (Array.isArray(s.stars)) out.stars = s.stars.map((v) => clamp(Math.floor(+v) || 0, 0, 3));
-      if (typeof s.assist === 'boolean') out.assist = s.assist;
+      if (typeof s.assist === 'boolean') out.assist = s.assist;       // 예전 조준 보정 설정 (지금은 쓰지 않지만 지우지 않는다)
     }
   } catch (e) { /* 저장된 것이 없거나 읽을 수 없음 — 처음부터 */ }
   return out;
@@ -44,10 +44,8 @@ const KEEP = !TEST || params.has('save');      // ?test 에서는 저장 기록�
 const save = KEEP ? loadSave() : blankSave();
 function storeSave() {
   if (!KEEP) return;
-  if (MODE === 'mission') {
-    save.scrap = world.scrap; save.upgrades = world.upgrades; save.cmd = world.cmd;
-    save.unlocked = world.unlocked; save.tank = world.tankKey;
-  }
+  save.scrap = world.scrap; save.upgrades = world.upgrades; save.cmd = world.cmd;
+  save.unlocked = world.unlocked; save.tank = world.tankKey;
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* 저장 불가(사생활 보호 모드 등) — 무시 */ }
 }
 // 고른 미션: 주소 끝의 #m2 처럼. 없으면 아직 못 깬 첫 미션 (앞 미션을 못 깼으면 열리지 않는다)
@@ -70,27 +68,35 @@ function setMuted(m) {
   $('tMute').textContent = m ? '🔇' : '🔊';
   $('tMute').classList.toggle('on', m);
 }
-// 조준 보정: 폰은 기본 켬, PC 는 기본 끔
-let assistOn = save.assist ?? IS_TOUCH;
-function setAssist(on, keep = true) {
-  assistOn = on;
-  $('assistBtn').textContent = on ? '🎯 조준 보정 켜짐' : '🎯 조준 보정 꺼짐';
-  if (keep) { save.assist = on; storeSave(); }
-}
 
-let world, R, ui, mui, input;
+const TC = CONFIG.tactics.camera;
+// 카메라가 보는 곳: 화면 가운데의 땅 (x, z) · 거리. 처음(시작·배치 화면 뒤)에는 전장 전체를 멀리서
+const cam = { x: 0, z: 0, dist: TC.maxDist };
+
+let world, R, ui, mui, input, T;
 try {
   world = createWorld({
-    mode: MODE, mission: missionN, seed: (Date.now() % 100000) + 1,
+    mode: 'mission', mission: missionN, seed: (Date.now() % 100000) + 1, tactical: true,
     unlocked: save.unlocked, tank: save.tank, upgrades: save.upgrades, cmd: save.cmd, scrap: save.scrap, best: save.stars[missionN - 1] || 0,
   });
   R = createRenderer($('game'), world);
-  ui = createUI(world, { onBuy: (key) => buy(world, key), onSwap: (key) => swapTank(world, key) });
+  T = createTactics(world);
+  ui = createUI(world, {
+    onBuy: (key) => buy(world, key),
+    onSwap: (key) => swapTank(world, key),
+    onChip: (id) => { if (playing()) { T.toggle(id); T.mode = null; ui.hint(''); R.setSelection(T.selected); } },
+    onMini: (x, z) => { cam.x = x; cam.z = z; clampCam(); },
+    corners: () => {
+      const r = R.renderer.domElement.getBoundingClientRect();
+      const cs = [[r.left, r.top], [r.right, r.top], [r.right, r.bottom], [r.left, r.bottom]].map(([x, y]) => R.groundAt(x, y));
+      return cs.every(Boolean) ? cs : null;
+    },
+  });
   mui = createMissionUI(world, save, {
     onMission: (n) => go(`m${n}`),
     onPlace: (i, type) => placeAlly(world, i, type),
     onPick: (type) => placeNext(world, type),
-    onAuto: () => { if (autoDeploy(world)) { mui.refresh(); mui.say('추천 배치로 놓았습니다', 'good'); } else mui.say('놓을 수 있는 아군이 없습니다'); },
+    onAuto: () => { if (autoDeploy(world)) { mui.refresh(); mui.say('추천 배치로 놓았습니다', 'good'); } else mui.say('놓을 수 있는 부대가 없습니다'); },
     onClear: () => { clearDeploy(world); mui.refresh(); },
     onStart: () => beginBattle(),
     onShop: () => openShop(),
@@ -102,65 +108,64 @@ try {
 }
 const M = world.mission;
 
-// ── 시작 · 일시정지 · 모드 ──
-let battle = MODE === 'range' ? false : M.phase === 'battle';     // 조종할 수 있는 상태인가 (사격장은 시작을 누른 뒤)
-let warnedEmpty = false;
+function clampCam() {
+  const H = world.half + 10;
+  cam.x = clamp(cam.x, -H, H); cam.z = clamp(cam.z, -H, H);
+  cam.dist = clamp(cam.dist, TC.minDist, TC.maxDist);
+}
+// 내 부대가 화면 아래쪽에 오게 본다 (위쪽 = 적 쪽이 넓게 보이게)
+function focusUnits() {
+  const us = myUnits(world);
+  if (!us.length) return;
+  cam.dist = TC.dist;
+  cam.x = us.reduce((a, u) => a + u.x, 0) / us.length;
+  cam.z = Math.min(...us.map((u) => u.z)) + cam.dist * TC.lead;       // 맨 뒤 부대가 명령 버튼에 가리지 않게
+  clampCam();
+}
+
+// ── 시작 · 일시정지 ──
+let paused = false, shopOpen = false, warnedEmpty = false, endTimer = -1;
+const inBattle = () => M.phase === 'battle';
+const playing = () => inBattle() && !paused && world.state === 'playing';      // 명령을 내릴 수 있는 상태인가
 const startBtn = $('startBtn');
 const go = (hash) => { location.hash = hash; location.reload(); };
-if (MODE === 'range') {
-  $('subText').textContent = '사격장 · 조작과 사격 연습';
-  startBtn.textContent = '사격장 시작';
-  $('startRange').textContent = '미션으로 돌아가기';
-  $('startShop').style.display = 'none';
+function setPlaying(on) {
+  paused = !on;
+  document.body.classList.toggle('playing', on);
+  overlay.classList.toggle('show', !on);
+  if (!on) startBtn.textContent = '계속하기';
 }
-function pauseScreen() {
-  overlay.classList.add('show');
-  startBtn.textContent = '계속하기';
-}
-function enterPlay() {
-  battle = true;
-  document.body.classList.add('started');
-  if (MODE === 'mission') document.body.classList.add('battle');
-  overlay.classList.remove('show');
-  input.requestLock();
-  if (!IS_TOUCH && !TEST) setTimeout(() => { if (!input.locked && !shopOpen && world.state === 'playing') pauseScreen(); }, 600);   // 마우스 잠금이 안 걸렸으면 「계속하기」
-}
-// 배치를 마치고 전투 시작
+// 배치를 마치고 전투 시작: 모든 부대를 골라 둔다 (바로 땅을 눌러 움직일 수 있게)
 function beginBattle() {
-  if (MODE !== 'mission' || M.phase !== 'deploy') return;
-  if (!world.allies.length && !warnedEmpty) { warnedEmpty = true; mui.say('아군을 하나도 놓지 않았습니다 — 그대로 시작하려면 한 번 더 누르세요'); return; }
+  if (M.phase !== 'deploy') return;
+  if (!world.allies.length && !warnedEmpty) { warnedEmpty = true; mui.say('부대를 하나도 놓지 않았습니다 — 지휘 전차만으로 시작하려면 한 번 더 누르세요'); return; }
   if (!startBattle(world)) return;
   closeShop();
   mui.closeDeploy();
-  enterPlay();
+  document.body.classList.add('started', 'battle');
+  T.selectAll(); R.setSelection(T.selected);
+  focusUnits();
+  setPlaying(true);
+  ui.hint(M.kind === 'ambush'
+    ? '숲에 숨어 기다리다 적 행렬이 오면 쏩니다 · 부대를 누르면 고르기 · 땅을 누르면 이동 · 화면을 끌면 전장 이동'
+    : '부대를 누르면 고르기 · 땅을 누르면 이동 · 빨간 세모(적)를 누르면 공격 · 화면을 끌면 전장 이동 · 두 손가락으로 확대', 9);
 }
-
-input = createInput(R.renderer.domElement, (active) => {
-  if (active) overlay.classList.remove('show');
-  else if (!TEST && battle && world.state === 'playing' && !shopOpen) pauseScreen();
-});
 // 배치 화면: 처음 열 때 아무도 없으면 추천 배치로 채워 둔다 (그대로 시작해도 되고, 눌러서 바꿔도 된다)
 let deploySeen = false;
 function openDeploy() {
   overlay.classList.remove('show');
-  if (!deploySeen && MODE === 'mission' && M.phase === 'deploy' && !world.allies.length) autoDeploy(world);
+  if (!deploySeen && M.phase === 'deploy' && !world.allies.length) autoDeploy(world);
   mui.openDeploy();
-  if (!deploySeen && world.allies.length) mui.say('추천 배치로 놓았습니다 — 바꾸려면 지도의 아군을 누르세요', 'good');
+  if (!deploySeen && world.allies.length) mui.say('추천 배치로 놓았습니다 — 바꾸려면 지도의 부대를 누르세요', 'good');
   deploySeen = true;
 }
-startBtn.addEventListener('click', () => {
-  if (MODE === 'range' || battle) enterPlay();
-  else openDeploy();
-});
-$('startRange').addEventListener('click', () => go(MODE === 'range' ? `m${missionN}` : 'range'));
+startBtn.addEventListener('click', () => { if (inBattle()) setPlaying(true); else openDeploy(); });
 $('startShop').addEventListener('click', () => openShop());
 $('quitBtn').addEventListener('click', () => location.reload());
-$('assistBtn').addEventListener('click', () => setAssist(!assistOn));
-R.renderer.domElement.addEventListener('click', () => { if (!input.locked && !TEST && !IS_TOUCH && world.state === 'playing' && battle) input.requestLock(); });
 setMuted(muted);
-setAssist(assistOn, false);
 $('soundBtn').addEventListener('click', () => setMuted(!muted));
 $('tMute').addEventListener('pointerdown', (e) => { e.preventDefault(); setMuted(!muted); });
+$('tPause').addEventListener('pointerdown', (e) => { e.preventDefault(); if (playing()) setPlaying(false); });
 
 // ── 정비소: 미션을 시작하기 전(시작 화면 · 배치 화면)에만 연다 ──
 function openShop() {
@@ -183,40 +188,67 @@ $('resNext').addEventListener('click', () => go(`m${Math.min(MISSION_COUNT, miss
 // ── 결과 화면 ──
 const unlocks = [];
 function showResult() {
-  if (MODE === 'mission') mui.showResult(unlocks);
-  else {
-    $('resTitle').textContent = world.state === 'won' ? '승리!' : '격파당했습니다';
-    $('resStars').textContent = ''; $('resSub').textContent = ''; $('resStats').innerHTML = '';
-    $('resNext').style.display = 'none'; $('again').className = 'big'; $('again').textContent = '다시 하기';
-    result.classList.add('show');
-  }
-  input.release();
+  mui.showResult(unlocks);
   document.body.classList.remove('playing');
 }
 
-const DT = 1 / CONFIG.sim.hz;
-let aimYaw = world.player.yaw, aimPitch = 3 * DEG, camDist = CONFIG.camera.dist;
-let aimPoint = null, aimDist = null, groundPoint = null;
-const aimInfo = { lead: null, lock: null };
-let pendingAmmo = null;
-let acc = 0, last = performance.now();
-let testInput = null;
-let sight = false;
-let shopOpen = false;
-let endTimer = -1;
-let lastCam = null;
-
-const castBack = (origin, dir, len) => castRay(world, origin, dir, len, world.player.id);
-
-// 지휘 · 드론: 조준선 근처에 적이 있으면 그 적, 없으면 조준한 땅
-function command(kind, cam) {
-  if (MODE !== 'mission' || M.phase !== 'battle') return;
-  if (kind === 'order') { toggleOrder(world); return; }
-  const near = cam ? nearestToAim(world, cam.pos, cam.dir, CONFIG.aim.leadShow, false) : null;
-  const point = near && near.target.kind !== 'target' ? [near.target.x, 0, near.target.z] : groundPoint;
-  if (kind === 'focus') callFocus(world, point);
-  else callSupport(world, kind, point);
+// ── 지휘: 버튼(아래) · 전장 누르기 ──
+const HINT = { recon: '◉ 정찰 드론을 보낼 곳을 누르세요 (버튼을 다시 누르면 취소)', strike: '✹ 자폭 드론 편대를 보낼 곳을 누르세요 (버튼을 다시 누르면 취소)' };
+function command(kind) {
+  if (!playing()) return;
+  if (kind === 'order') { setOrder(world, M.order === 'advance' ? 'hold' : 'advance'); return; }     // 검수용: 전군 돌격 ↔ 정지
+  T.command(kind);
+  R.setSelection(T.selected);
+  ui.hint(T.mode ? HINT[T.mode] : '');
 }
+// 전장의 땅 (x, z) 를 눌렀다. px = 그 자리에서 화면 1px 이 몇 m 인가 (손가락이 가리는 만큼 넉넉하게 고른다)
+function tapGround(point, px = 0.15) {
+  if (!playing()) return null;
+  const P = CONFIG.tactics.pick;
+  const r = T.tap(point, P.unit * px, P.enemy * px);
+  R.setSelection(T.selected);
+  ui.hint('');
+  if (r.type === 'none' && r.why === 'noSelection') ui.toast('먼저 부대를 누르거나 ◎ 전체 선택을 누르세요');
+  return r;
+}
+for (const b of document.querySelectorAll('#cmdBtns button')) {
+  b.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    command(b.dataset.cmd);
+    b.classList.add('tap'); setTimeout(() => b.classList.remove('tap'), 140);
+  });
+}
+
+let grab = null;       // 끌기 시작할 때 손가락 밑에 있던 땅: 끄는 동안 그 땅이 손가락을 따라온다
+const KEY_CMD = { Digit1: 'all', Digit2: 'advance', Digit3: 'stop', Digit4: 'recon', Digit5: 'strike' };
+input = createInput(R.renderer.domElement, {
+  wheel: TC.wheel,
+  onTap(x, y) {
+    const g = R.groundAt(x, y), g2 = R.groundAt(x + 20, y);
+    tapGround(g, g && g2 ? Math.hypot(g2[0] - g[0], g2[2] - g[2]) / 20 : 0.15);
+  },
+  onDragStart(x, y) { grab = playing() ? R.groundAt(x, y) : null; },
+  onDrag(x, y) {
+    if (!grab) return;
+    const g = R.groundAt(x, y);
+    if (!g) return;
+    cam.x += grab[0] - g[0]; cam.z += grab[2] - g[2];
+    clampCam();
+    R.updateTactical(cam);         // 같은 프레임에 끌기가 또 와도 어긋나지 않게 바로 반영
+  },
+  onDragEnd() { grab = null; },
+  onZoom(k) { if (!playing()) return; cam.dist *= k; clampCam(); R.updateTactical(cam); },
+  onKey(code) {
+    if (code === 'KeyM') { setMuted(!muted); ui.toast(muted ? '🔇 소리 끔 (M)' : '🔊 소리 켬 (M)'); }
+    else if (code === 'Escape' || code === 'KeyP') {
+      if (shopOpen) closeShop();
+      else if (playing()) setPlaying(false);
+      else if (inBattle() && paused && world.state === 'playing') setPlaying(true);
+    }
+    else if (code === 'Enter' && mui.deployOpen && !shopOpen) beginBattle();
+    else if (KEY_CMD[code]) command(KEY_CMD[code]);
+  },
+});
 
 // 한 부분(화면·소리·HUD)에서 오류가 나도 조작과 게임 진행은 멈추지 않게 한다. 오류 내용은 화면 위쪽에 한 번 보여 준다 (폰에서 캡처해 알릴 수 있게)
 const runErr = $('runErr');
@@ -224,6 +256,9 @@ const guard = createGuard((label, e) => {
   console.error('[IRON BREACH]', label, e);
   if (runErr) { runErr.textContent = `화면 오류(${label}): ${e && e.message} — 게임은 계속됩니다. 이 글을 캡처해 알려 주세요.`; runErr.classList.add('show'); }
 });
+
+const DT = 1 / CONFIG.sim.hz;
+let acc = 0, last = performance.now();
 
 function frame(now) {
   guard('진행', () => tick(now));
@@ -234,81 +269,45 @@ function tick(now) {
   const rawDt = (now - last) / 1000;
   const dt = Math.min(0.1, rawDt);
   last = now;
-  const inp = testInput ? { ...blankInput(), ...testInput, locked: true } : input.poll();
-  if (inp.shop && !battle) { if (shopOpen) closeShop(); else openShop(); }
-  else if (shopOpen && inp.esc) closeShop();
   if (shopOpen && !canShop(world)) closeShop();
-  if (inp.enter && mui.deployOpen && !shopOpen) beginBattle();
-  const active = (inp.locked || TEST) && battle;
 
-  if (inp.locked) {
-    const sens = inp.right ? CONFIG.camera.sightSens : CONFIG.camera.sens;
-    aimYaw -= inp.dx * sens;
-    aimPitch = clamp(aimPitch - inp.dy * sens, CONFIG.camera.minPitch * DEG, CONFIG.camera.maxPitch * DEG);
-    camDist = clamp(camDist + inp.wheel * 0.01, CONFIG.camera.minDist, CONFIG.camera.maxDist);
+  // 키보드로 전장 이동 · 확대 (화면 오른쪽 = −x, 화면 위 = +z)
+  const k = input.poll();
+  if (playing() && (k.panX || k.panY || k.zoom)) {
+    const sp = TC.panKey * cam.dist * dt;
+    cam.x -= k.panX * sp; cam.z -= k.panY * sp / Math.sin(TC.pitch * DEG);
+    cam.dist *= 1 + k.zoom * dt;
+    clampCam();
   }
-  if (testInput && testInput.aimYaw != null) { aimYaw = testInput.aimYaw; aimPitch = testInput.aimPitch ?? aimPitch; }
-  if (inp.ammoSelect) pendingAmmo = inp.ammoSelect === 'toggle' ? (world.player.ammo === 'AP' ? 'HE' : 'AP') : inp.ammoSelect;
-  if (inp.help && !IS_TOUCH) input.release();
-  if (inp.mute) { setMuted(!muted); ui.toast(muted ? '🔇 소리 끔 (M)' : '🔊 소리 켬 (M)'); }
+  guard('화면', () => R.updateTactical(cam));
 
-  const nowSight = !!(inp.right && active && world.player.alive);
-  if (nowSight !== sight) { sight = nowSight; R.setSightMode(sight); }
-
-  const cam = lastCam = R.updateCamera(world.player, aimYaw, aimPitch, camDist, sight, castBack);
-
-  if (!inp.freeLook || !aimPoint) {
-    // 조준선은 아군을 통과한다 (내 포탄도 아군을 맞히지 않는다)
-    const hit = castRay(world, cam.pos, cam.dir, 600, world.player.id, 'player');
-    groundPoint = hit ? hit.point : null;
-    aimPoint = hit ? hit.point : [cam.pos[0] + cam.dir[0] * 600, cam.pos[1] + cam.dir[1] * 600, cam.pos[2] + cam.dir[2] * 600];
-    // 조준 도움: 예측 지점 표시(늘) · 조준 보정(켰을 때 — 조준선 근처 적의 예측 지점을 대신 겨눈다)
-    const A = CONFIG.aim, deg = assistOn ? (IS_TOUCH ? A.assistTouch : A.assistPc) * (sight ? A.sightMul : 1) : 0;
-    aimInfo.lock = deg > 0 ? assistAim(world, cam.pos, cam.dir, deg) : null;
-    aimInfo.lead = aimInfo.lock ? null : leadHint(world, cam.pos, cam.dir);
-    if (aimInfo.lock) aimPoint = aimInfo.lock.point;
-    const p = world.player;
-    aimDist = hit || aimInfo.lock ? Math.hypot(aimPoint[0] - p.x, aimPoint[2] - p.z) : null;
+  // 전투 중(멈추지 않았을 때)과 끝난 뒤(잔해·연기)에만 시간이 흐른다
+  if ((inBattle() && !paused) || world.state !== 'playing') {
+    acc += dt;
+    while (acc >= DT) { stepWorld(world, {}, DT); acc -= DT; }
   }
-  if (inp.cmd && active) command(inp.cmd, cam);
+  T.prune();
+  guard('화면', () => R.setSelection(T.selected));
 
-  // 내가 격파한 직후에는 잠깐 느리게 흐른다 (타격감)
-  let flow = 1;
-  if (world.slowmo > 0) { world.slowmo = Math.max(0, world.slowmo - dt); flow = CONFIG.feel.killSlow.scale; }
-  if (active || world.state !== 'playing') {
-    const simIn = { forward: inp.forward, turn: inp.turn, aimPoint, fire: inp.left, mg: inp.mg, ammoSelect: pendingAmmo };
-    if (world.hitstop > 0) {
-      world.hitstop -= dt;
-    } else {
-      acc += dt * flow;
-      while (acc >= DT) {
-        stepWorld(world, simIn, DT);
-        simIn.ammoSelect = pendingAmmo = null;
-        acc -= DT;
-        if (world.hitstop > 0) { acc = 0; break; }
-      }
-    }
-  }
-
-  const ear = { x: world.player.x, z: world.player.z, yaw: aimYaw, playerId: world.player.id };
+  // 소리는 화면이 보는 곳을 기준으로 (멀리 내려다보므로 거리를 줄여서 듣는다)
+  const ear = { x: cam.x, z: cam.z, yaw: 0, playerId: world.player.id, tactical: true, distMul: CONFIG.audio.tacticalDist };
   for (const ev of world.events) {
     guard('연출', () => R.onEvent(ev)); guard('HUD', () => ui.onEvent(ev)); guard('배치', () => mui.onEvent(ev)); guard('소리', () => audio.onEvent(ev, ear));
     if (ev.type === 'unlock') unlocks.push(ev.tank);
     if (ev.type === 'gameOver') {
-      endTimer = ev.won ? 2.5 : 2.0;
-      if (ev.won && MODE === 'mission') save.stars[M.n - 1] = Math.max(save.stars[M.n - 1] || 0, ev.stars);
-      storeSave();                       // 보상·주운 스크랩·별은 이기든 지든 여기서 저장된다
+      endTimer = ev.won ? 3.0 : 2.5;
+      if (ev.won) save.stars[M.n - 1] = Math.max(save.stars[M.n - 1] || 0, ev.stars);
+      storeSave();                       // 보상·스크랩·별은 이기든 지든 여기서 저장된다
     }
     if (ev.type === 'unlock' || ev.type === 'tankSwap' || ev.type === 'bought') storeSave();
   }
   world.events.length = 0;
   if (endTimer > 0) { endTimer -= dt; if (endTimer <= 0) showResult(); }
 
-  guard('소리', () => audio.update(world, active && !shopOpen, !!inp.forward));
-  guard('화면', () => R.sync(dt * flow));
+  guard('소리', () => audio.update(world, playing() && !shopOpen, false));
+  guard('화면', () => R.sync(dt));
   guard('그리기', () => R.render());
-  const pred = world.player.alive ? predictImpact(world, world.player) : null;
-  guard('HUD', () => ui.update(dt, R.camera, aimYaw, pred, aimDist, sight, aimInfo));
+  guard('HUD', () => ui.update(dt, R.camera, T));
 
   stats.frames++;
   if (fpsEl) {
@@ -317,35 +316,28 @@ function tick(now) {
   }
 }
 
-function blankInput() {
-  return { dx: 0, dy: 0, wheel: 0, left: false, right: false, forward: 0, turn: 0, mg: false, freeLook: false, ammoSelect: null, help: false, enter: false, cmd: null, shop: false, esc: false, mute: false };
-}
-
 const stats = { frames: 0, fps: null };
 // 주소에 ?fps 를 붙이면 화면 아래에 프레임 수·그리기 호출·삼각형·파티클 수를 보여 준다 (폰 성능 확인용)
 const fpsEl = params.has('fps') ? $('fps') : null;
 const fpsMeter = createFpsMeter(CONFIG.perf.fpsInterval);
 if (fpsEl) fpsEl.classList.add('show');
+// 화면 검수용 손잡이
 window.__IB = {
-  world, R, stats, audio, guard, save,
-  setInput(v) { testInput = v; },
-  openShop, closeShop, beginBattle, showResult,
-  openDeploy,
-  command(kind) { command(kind, lastCam); },
+  world, R, T, cam, stats, audio, guard, save,
+  openShop, closeShop, beginBattle, showResult, openDeploy,
+  command,                                             // 'all' | 'advance' | 'stop' | 'recon' | 'strike' (버튼과 같다) · 'order' = 전군 돌격 ↔ 정지
+  tap(x, z) { return tapGround([x, 0, z]); },          // 전장의 땅 (x, z) 를 누른 것과 같다
+  look(x, z, dist) { cam.x = x; cam.z = z; if (dist) cam.dist = dist; clampCam(); },
+  setInput() { /* 직접 조종은 없앴다 (전술 지휘) — 예전 검수 스크립트가 불러도 오류가 나지 않게 남겨 둔다 */ },
   get shopOpen() { return shopOpen; },
   info() { return { calls: R.renderer.info.render.calls, triangles: R.renderer.info.render.triangles, particles: R.fx.count }; },
 };
-// 화면 검수(?test): 시작 화면 없이 바로. 미션은 추천 배치로 전투까지 시작한다 (&menu = 시작 화면에서 멈춤, &deploy = 배치 화면에서 멈춤)
+// 화면 검수(?test): 시작 화면 없이 추천 배치로 전투까지 바로 시작한다 (&menu = 시작 화면에서 멈춤, &deploy = 배치 화면에서 멈춤, &god = 내 부대 무적)
 if (TEST) {
   if (params.has('god')) world.godMode = true;
   if (params.has('menu')) { /* 시작 화면 그대로 */ }
-  else if (MODE === 'mission' && params.has('deploy')) openDeploy();
-  else {
-    overlay.classList.remove('show');
-    if (MODE === 'mission') { autoDeploy(world); startBattle(world); document.body.classList.add('battle'); }
-    battle = true;
-    document.body.classList.add('started', 'playing');
-  }
+  else if (params.has('deploy')) openDeploy();
+  else { autoDeploy(world); warnedEmpty = true; beginBattle(); }
 }
 
 requestAnimationFrame(frame);
