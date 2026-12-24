@@ -41,7 +41,7 @@ export function makeTank(kind, team, cfg, x, z, yaw, extra = {}) {
     id: newId(), kind, team, cfg, label: extra.label || '', enemyType: extra.enemyType || null,
     def: extra.enemyType ? CONFIG.enemies[extra.enemyType] : null,
     allyType: extra.allyType || null, spot: 0,
-    cover: false, revealT: 0,          // 숲 안에 있나 · 포를 쏴서 드러난 남은 시간
+    cover: false, revealT: 0, pushT: 0,          // 숲 안에 있나 · 포를 쏴서 드러난 남은 시간
     x, z, yaw, speed: 0,
     turretYaw: yaw, gunPitch: 0, desiredPitch: 0, outOfRange: false,
     hp, maxHp: hp, alive: true,
@@ -442,7 +442,7 @@ export function resolveTankCollisions(world, t) {
     if (n) normals.push(n);
   }
   for (const o of allTanks(world)) {
-    if (o === t || (!o.alive && o.cfg.soft)) continue;
+    if (o === t || (!o.alive && (o.cfg.soft || t.pushT > 0))) continue;      // 쓰러진 보병은 안 막는다 · 잔해를 밀고 가는 중(pushT)인 행렬
     const h = o.cfg.hull;
     if (Math.abs(o.x - t.x) > 12 || Math.abs(o.z - t.z) > 12) continue;
     const n = pushOutOfBox(t, { x: o.x, z: o.z, yaw: o.yaw, hw: h.w / 2, hl: h.l / 2 }, r * 0.8);

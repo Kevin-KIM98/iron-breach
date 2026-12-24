@@ -291,7 +291,8 @@ function guardMove(world, e, p, dist, dt) {
 function convoyMove(world, e, p, dist, dt) {
   const ai = e.ai, def = e.def, C = CONFIG.missions.convoy;
   if (ai.reverseT > 0) { ai.reverseT -= dt; return [-1, ai.reverseTurn]; }
-  if (ai.los && dist <= def.range) return [0, clamp(wrapAngle(Math.atan2(p.x - e.x, p.z - e.z) - e.yaw) * 2.5, -1, 1)];
+  if (!ai.jamRef) ai.jamRef = [e.x, e.z];
+  if (ai.los && dist <= def.range) { ai.jamT = 0; ai.jamRef = [e.x, e.z]; return [0, clamp(wrapAngle(Math.atan2(p.x - e.x, p.z - e.z) - e.yaw) * 2.5, -1, 1)]; }
   const wp = ai.route[ai.wp];
   if (Math.hypot(wp[0] - e.x, wp[1] - e.z) <= C.reach) {
     if (ai.wp >= ai.route.length - 1) {
@@ -302,8 +303,20 @@ function convoyMove(world, e, p, dist, dt) {
     }
     ai.wp++;
   }
-  const next = ai.route[ai.wp];
-  return driveToward(world, e, next[0], next[1], Math.min(1, C.speed / e.cfg.maxSpeed), 0, dt);
+  const next = ai.route[ai.wp], sp = Math.min(1, C.speed / e.cfg.maxSpeed);
+  // 앞서 격파된 차의 잔해에 막혀 jam 초 동안 거의 못 갔으면, 잠깐(push 초) 잔해를 밀고 곧장 지나간다
+  // (행렬이 길에서 갇혀 미션이 끝나지 않는 일을 막는다)
+  ai.jamT = (ai.jamT || 0) + dt;
+  if (ai.jamT >= C.jam) {
+    if (Math.hypot(e.x - ai.jamRef[0], e.z - ai.jamRef[1]) < C.jamMove) e.pushT = C.push;
+    ai.jamT = 0; ai.jamRef = [e.x, e.z];
+  }
+  if (e.pushT > 0) {
+    e.pushT -= dt;
+    const d = wrapAngle(Math.atan2(next[0] - e.x, next[1] - e.z) - e.yaw);
+    return [Math.abs(d) > 1.2 ? 0.2 : sp, clamp(d * 2.5, -1, 1)];
+  }
+  return driveToward(world, e, next[0], next[1], sp, 0, dt);
 }
 
 // ── 쫓아오는 적의 종류별 이동 결정: [전진, 회전] ──

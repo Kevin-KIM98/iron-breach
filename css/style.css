@@ -293,5 +293,15 @@ body.touch #cmdBtns button { width: 60px; height: 52px; }
   body.touch #unitChips { gap: 3px; }
   body.touch .chip { height: 31px; }
 }
-#missionCards { grid-template-columns: repeat(4, 1fr); }
-#missionCards .card { padding-left: 9px; padding-right: 9px; }
+/* 미션 10개: 작은 카드 5개씩 두 줄 + 고른 미션의 설명 한 줄 */
+.panel.wide { width: min(780px, 96vw); }
+#missionCards { grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 6px; }
+.card.mission { min-height: 0; padding: 6px 9px; gap: 1px; }
+.card.mission .no { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; white-space: nowrap; }
+.card.mission .pips { font-size: 11px; letter-spacing: 0; }
+.card.mission .t { font-size: 14px; }
+.card.mission .price { font-size: 12px; padding-top: 0; }
+#missionInfo { min-height: 1.4em; margin: 0 2px 10px; font-size: 13px; line-height: 1.4; opacity: .85; }
+body.started #missionInfo { display: none; }
+@media (max-width: 620px) { #missionCards { grid-template-columns: repeat(3, 1fr); } }
+@media (max-height: 520px) { .panel.wide { padding: 14px 20px; } .panel.wide h1 { font-size: 24px; } .panel.wide .sub { margin: 2px 0 8px; } }

@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#1b1814">
 <title>IRON BREACH</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="css/style.css?v=5db12fb65d">
+<link rel="stylesheet" href="css/style.css?v=7c67f91bf2">
 </head>
 <body>
 <canvas id="game"></canvas>
@@ -98,6 +98,7 @@
     <h1>IRON BREACH</h1>
     <p class="sub" id="subText">전술 지휘 — 위에서 내려다보며 전차와 보병을 지휘해 적을 격파하세요</p>
     <div id="missionCards" class="shopGrid"></div>
+    <p id="missionInfo"></p>
     <div id="startTanks" class="shopGrid"></div>
     <button id="startBtn" class="big">작전 준비 — 부대 배치</button>
     <div class="btnRow">
@@ -140,7 +141,7 @@
      모든 파일을 같은 판 번호로 받게 해서, 새로 올린 직후 폰에 옛 파일과 새 파일이 섞여 받아지는 일을 막는다. -->
 <script>
 (function () {
-  var V = '5db12fb65d', FILES = ['js/audio.js', 'js/config.js', 'js/fpsmeter.js', 'js/guard.js', 'js/input.js', 'js/main.js', 'js/missionui.js', 'js/modelassets.js', 'js/modelformat.js', 'js/models.js', 'js/pose.js', 'js/render.js', 'js/scenery.js', 'js/sfxmap.js', 'js/sim/ai.js', 'js/sim/aim.js', 'js/sim/allies.js', 'js/sim/combat.js', 'js/sim/core.js', 'js/sim/field.js', 'js/sim/map.js', 'js/sim/math.js', 'js/sim/mission.js', 'js/sim/path.js', 'js/sim/shop.js', 'js/sim/world.js', 'js/tactics.js', 'js/ui.js'];   /* stamp */
+  var V = '7c67f91bf2', FILES = ['js/audio.js', 'js/config.js', 'js/fpsmeter.js', 'js/guard.js', 'js/input.js', 'js/main.js', 'js/missionui.js', 'js/modelassets.js', 'js/modelformat.js', 'js/models.js', 'js/pose.js', 'js/render.js', 'js/scenery.js', 'js/sfxmap.js', 'js/sim/ai.js', 'js/sim/aim.js', 'js/sim/allies.js', 'js/sim/combat.js', 'js/sim/core.js', 'js/sim/field.js', 'js/sim/map.js', 'js/sim/math.js', 'js/sim/mission.js', 'js/sim/path.js', 'js/sim/shop.js', 'js/sim/world.js', 'js/tactics.js', 'js/ui.js', 'js/wakelock.js'];   /* stamp */
   var map = {};
   for (var i = 0; i < FILES.length; i++) map['./' + FILES[i]] = './' + FILES[i] + '?v=' + V;
   try {

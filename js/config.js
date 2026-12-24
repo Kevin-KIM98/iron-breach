@@ -296,9 +296,10 @@ export const CONFIG = {
   // 미션: deploy = 배치 포인트, support = 드론 지원 횟수(0 = 그 미션에서는 못 씀), diff = 적 난이도(1~10)
   // reward = 기본 보상 스크랩, starBonus = 별 하나당 추가, starLosses·starTime = 별을 주는 아군 손실 상한·시간(초)
   missions: {
-    maxAllies: 6, maxEnemies: 12,        // 화면에 동시에 나오는 상한 (성능)
+    maxAllies: 6, maxEnemies: 15,        // 화면에 동시에 나오는 상한 (성능 — 탱크 22대가 삼각형 상한의 절반 안)
     // 매복 미션의 적 행렬: 길을 따라 가는 속도(m/s) · 길목 도착 판정(m) · 들어오는 곳이 막혔을 때 기다리는 거리(m)
-    convoy: { speed: 6, reach: 7, gap: 9 },
+    // jam 초 동안 jamMove m 도 못 가면(잔해에 막힘) push 초 동안 잔해를 밀고 지나간다
+    convoy: { speed: 6, reach: 7, gap: 9, jam: 5, jamMove: 3, push: 6 },
     capture: { radius: 16, time: 10, decay: 0.04 },   // 기지 원 반지름(m) · 가득 채우는 시간(초) · 원 밖에서 초당 줄어드는 비율
     guard: { leash: 30, scoutLeash: 60, postStop: 3, rally: 0.5 },   // 적이 자기 자리에서 나오는 거리(주력·중전차 / 정찰) · 자리 도착 판정 · 점령당할 때 모이는 곳(기지 반지름 비율)
     repeatMul: 0.5,                      // 이미 깬 미션을 다시 깨면 보상에 곱한다
@@ -313,6 +314,18 @@ export const CONFIG = {
         reward: 180, starBonus: 60, starLosses: 1, starTime: 300 },
       { name: '포대 고지', sub: '눈 덮인 고지의 대전차포 3문. 자폭 드론으로 포대를 먼저 없앤다', kind: 'capture', theme: 'snow', deploy: 6, support: { recon: 2, strike: 2 }, diff: 3,
         reward: 260, starBonus: 80, starLosses: 2, starTime: 360 },
+      { name: '오아시스 매복', sub: '사막 길을 지나는 보급 행렬 10대. 중전차가 섞여 있다', kind: 'ambush', theme: 'desert', deploy: 6, support: { recon: 1, strike: 2 }, diff: 4,
+        reward: 300, starBonus: 90, starLosses: 2, starTime: 0, maxEscape: 2 },
+      { name: '강철 능선', sub: '중전차 3대가 버티는 눈 덮인 능선. 양옆 숲으로 돌아 옆구리를 노린다', kind: 'capture', theme: 'snow', deploy: 7, support: { recon: 2, strike: 2 }, diff: 5,
+        reward: 340, starBonus: 100, starLosses: 2, starTime: 420 },
+      { name: '시가전', sub: '폐허 도시의 골목. 건물 뒤에 숨은 보병과 전차를 정찰 드론으로 찾아낸다', kind: 'capture', theme: 'desert', deploy: 7, support: { recon: 3, strike: 1 }, diff: 6,
+        reward: 380, starBonus: 110, starLosses: 2, starTime: 480 },
+      { name: '눈보라 추격', sub: '두 무리로 나눠 지나가는 적 주력 12대. 첫 무리를 막고 다음 무리를 기다린다', kind: 'ambush', theme: 'snow', deploy: 7, support: { recon: 1, strike: 2 }, diff: 6,
+        reward: 430, starBonus: 120, starLosses: 2, starTime: 0, maxEscape: 3 },
+      { name: '쌍둥이 포대', sub: '대전차포 4문이 길 양쪽을 지킨다. 드론과 우회로 포대를 먼저 없앤다', kind: 'capture', theme: 'desert', deploy: 8, support: { recon: 2, strike: 3 }, diff: 8,
+        reward: 480, starBonus: 130, starLosses: 3, starTime: 540 },
+      { name: '요새전차', sub: '적의 마지막 기지. 거대한 「요새전차」가 지킨다 — 뒤쪽 엔진이 약점', kind: 'capture', theme: 'snow', deploy: 8, support: { recon: 2, strike: 3 }, diff: 10,
+        reward: 600, starBonus: 150, starLosses: 3, starTime: 600 },
     ],
   },
 

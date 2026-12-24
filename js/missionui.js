@@ -12,7 +12,7 @@ const DENY = { points: '배치 포인트가 모자랍니다 — 지도의 부대
 export function createMissionUI(world, save, handlers = {}) {
   const M = world.mission;
   const el = {
-    cards: $('missionCards'), deploy: $('deploy'), title: $('depTitle'), msg: $('depMsg'), points: $('depPoints'),
+    cards: $('missionCards'), info: $('missionInfo'), deploy: $('deploy'), title: $('depTitle'), msg: $('depMsg'), points: $('depPoints'),
     map: $('depMap'), brief: $('depBrief'), types: $('depTypes'), start: $('depStart'), shop: $('depShop'),
     result: $('result'), resTitle: $('resTitle'), resStars: $('resStars'), resSub: $('resSub'), resStats: $('resStats'), resNext: $('resNext'), again: $('again'),
   };
@@ -23,14 +23,16 @@ export function createMissionUI(world, save, handlers = {}) {
   for (let n = 1; n <= MISSION_COUNT; n++) {
     const d = missionDef(n), b = document.createElement('button');
     b.className = 'card mission' + (M && M.n === n ? ' cur' : '') + (open(n) ? '' : ' off lock');
-    b.innerHTML = '<div class="no"></div><div class="t"><span></span><span class="pips"></span></div><div class="fx"></div><div class="price"></div>';
-    b.querySelector('.no').textContent = `미션 ${n} · ${d.kind === 'ambush' ? '매복' : '점령'}${d.theme === 'snow' ? ' · 설원' : ''}`;
+    // 카드는 작게(10개가 두 줄에): 번호·종류 + 별 / 이름 / 보상. 설명은 고른 미션만 카드 아래에 보여 준다
+    b.innerHTML = '<div class="no"><span></span><span class="pips"></span></div><div class="t"><span></span></div><div class="price"></div>';
+    const kind = `${d.kind === 'ambush' ? '매복' : '점령'}${d.theme === 'snow' ? ' · 설원' : ''}`;
+    b.querySelector('.no span').textContent = `${n} · ${kind}`;
     b.querySelector('.t span').textContent = d.name;
     b.querySelector('.pips').textContent = stars(best(n));
-    b.querySelector('.fx').textContent = d.sub;
     const max = d.reward + d.starBonus * 2, mul = best(n) > 0 ? CONFIG.missions.repeatMul : 1;
-    b.querySelector('.price').textContent = !open(n) ? `🔒 미션 ${n - 1} 클리어 후`
-      : `보상 ${Math.round(d.reward * mul)}~${Math.round(max * mul)} 스크랩${best(n) > 0 ? ' (다시 하기)' : ''}`;
+    const reward = `보상 ${Math.round(d.reward * mul)}~${Math.round(max * mul)}`;
+    b.querySelector('.price').textContent = !open(n) ? `🔒 미션 ${n - 1} 후` : reward;
+    if (M && M.n === n) el.info.textContent = `미션 ${n} 「${d.name}」 — ${d.sub} · ${reward} 스크랩${best(n) > 0 ? ' (다시 하기)' : ''}`;
     b.addEventListener('click', () => { if (open(n) && handlers.onMission) handlers.onMission(n); });
     el.cards.appendChild(b);
   }

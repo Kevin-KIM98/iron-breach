@@ -849,7 +849,7 @@ console.log('\n[미션 — 끝까지 깨기 (봇)]');
   };
   let allWon = true, info = [], steps = 0, ms = 0, scrapOk = true, usedDrone = false;
   for (let n = 1; n <= MISSION_COUNT; n++) {
-    if (CONFIG.missions.list[n - 1].kind === 'ambush') continue;       // 매복 미션은 아래 [전술 지휘] 에서 깬다
+    if (CONFIG.missions.list[n - 1].kind === 'ambush' || n > 4) continue;       // 매복 미션과 미션 5~10 은 아래 [전술 지휘] 에서 깬다 (직접 조종은 게임에서 뺐다 — 규칙이 남아 있는 1~4 만 본다)
     const w = createWorld({ mode: 'mission', mission: n, seed: 3 });
     autoDeploy(w); startBattle(w);
     const t0 = performance.now();
@@ -1648,9 +1648,9 @@ console.log('\n[실사풍 3D 모델 (models/) — 파일이 온전하고 판정�
   }
   check('드론도 실사풍 모델을 쓴다 (통짜 모델 목록에 있다)', M.props.includes(M.drone.name));
   check(`받는 양(탱크 모델 + 통짜 모델 전체) ≤ ${(M.maxBytes / 1e6).toFixed(1)}MB`, bytes > 0 && bytes <= M.maxBytes, `${bytes}`);
-  // 최악 장면(미션: 내 탱크 + 아군 최대 6 + 적 최대 12)을 전부 가장 무거운 모델로 쳐도 삼각형 상한의 절반 이하 (그림자까지 두 번 그려도 상한 안)
+  // 최악 장면(미션: 내 탱크 + 아군 최대 6 + 적 최대 15)을 전부 가장 무거운 모델로 쳐도 삼각형 상한의 절반 이하 (그림자까지 두 번 그려도 상한 안)
   const FIELD = 1 + CONFIG.missions.maxAllies + CONFIG.missions.maxEnemies;
-  check(`실사풍 탱크 ${FIELD}대(나 + 아군 최대 + 적 최대)가 모두 가장 무거운 모델이어도 삼각형 상한의 절반 이하`, FIELD === 19 && maxTris * FIELD <= CONFIG.perf.maxTriangles / 2, `${maxTris * FIELD}`);
+  check(`실사풍 탱크 ${FIELD}대(나 + 아군 최대 + 적 최대)가 모두 가장 무거운 모델이어도 삼각형 상한의 절반 이하`, FIELD === 22 && maxTris * FIELD <= CONFIG.perf.maxTriangles / 2, `${maxTris * FIELD}`);
   check('모든 차체 종류(경·중형·중전차·보스·대전차포)에 실사풍 모델이 있다',
     [...Object.keys(CONFIG.tanks), ...['scout', 'main', 'heavy', 'boss', 'atgun'].map((k) => CONFIG.enemies[k].body)].every((b) => M.names.includes(b)) && M.names.includes(M.subModel));
   // 파일이 깨졌으면 조용히 이상한 모양을 그리지 않고 거절한다 (→ 코드 조립 모델로 대신 그림)
@@ -2133,17 +2133,19 @@ console.log('\n[전술 지휘 — 위에서 내려다보며 여러 부대를 지
     const results = [];
     let slow = 0;
     for (let n = 1; n <= MISSION_COUNT; n++) {
-      const w = tac(n, { seed: 5 });
+      // 미션 8~10 은 정비소에서 한 단계씩 강화한 부대로 (그때까지 번 스크랩으로 충분히 살 수 있다)
+      const lv = n >= 8 ? 1 : 0;
+      const w = tac(n, { seed: 5, cmd: { deploy: lv, drone: lv, ally: lv }, upgrades: lv ? { armor: lv, reload: lv, gun: lv, engine: lv } : null });
       autoDeploy(w); startBattle(w);
       const M = w.mission;
       let moved = false, step = 0, kinds = new Set();
       const t0 = performance.now();
-      while (M.time < 420 && w.state === 'playing') {
+      while (M.time < 600 && w.state === 'playing') {
         if (M.kind === 'capture') {
           if (step === 180) setOrder(w, 'advance');
           if (step % 300 === 0 && step > 0) {
             const live = w.enemies.filter((e) => e.alive);
-            const at = live.find((e) => e.enemyType === 'atgun') || live[0];
+            const at = live.find((e) => e.enemyType === 'atgun') || live.find((e) => e.enemyType === 'boss') || live[0];
             if (at) callSupport(w, 'strike', [at.x, 0, at.z]).ok || callSupport(w, 'recon', [at.x, 0, at.z]);
             const near = live.filter((e) => Math.hypot(e.x - M.base.x, e.z - M.base.z) < 40);
             if (M.time > 20 && !near.length) { orderMove(w, myUnits(w).map((u) => u.id), M.base.x, M.base.z); moved = true; }
@@ -2157,7 +2159,7 @@ console.log('\n[전술 지휘 — 위에서 내려다보며 여러 부대를 지
       slow = Math.max(slow, (performance.now() - t0) / step);
       results.push({ n, state: w.state, t: Math.round(M.time), stars: M.result ? M.result.stars : 0, losses: M.losses, kinds });
     }
-    check('전술 지휘 봇이 미션 1~4 를 모두 깬다', results.every((r) => r.state === 'won' && r.stars >= 1), results.map((r) => `m${r.n} ${r.state} ${r.t}초 ★${r.stars} 손실 ${r.losses}`).join(' · '));
+    check(`전술 지휘 봇이 미션 1~${MISSION_COUNT} 을 모두 깬다 (8~10 은 한 단계 강화한 부대로)`, results.every((r) => r.state === 'won' && r.stars >= 1), results.map((r) => `m${r.n} ${r.state} ${r.t}초 ★${r.stars} 손실 ${r.losses}`).join(' · '));
     check('미션 1 은 쉽다: 봇이 손실 1 이하로 2분 안에 깬다', results[0].losses <= 1 && results[0].t <= 120, `${results[0].t}초 손실 ${results[0].losses}`);
     check(`길찾기를 써도 한 스텝이 가볍다 (가장 느린 미션 평균 ${slow.toFixed(3)}ms ≤ 2ms)`, slow <= 2);
     // 소리: 전술 전투에서 나오는 모든 사건이 아는 효과음으로만 바뀐다
@@ -2196,8 +2198,8 @@ console.log('\n[전술 지휘 — 위에서 내려다보며 여러 부대를 지
     check(`나무는 숲 구역 안에만, 길 위에는 서지 않는다 (모두 ${total}그루)`, ok && total > 100 && onRoad === 0, `길 위 ${onRoad}`);
     check(`나무숲 삼각형 ${heavy} — 배경 상한의 1/4 안`, heavy > 0 && heavy <= CONFIG.perf.sceneryTriangles / 4);
     const th = CONFIG.look.themes;
-    check('전장 테마: 사막 · 설원 (미션 2·4 는 설원)', !!th.desert && !!th.snow && SC.lookFor('snow').name === 'snow' && SC.lookFor(undefined).name === 'desert'
-      && CONFIG.missions.list.map((m) => m.theme).join() === 'desert,snow,desert,snow');
+    check('전장 테마: 사막 · 설원 (짝수 미션은 설원)', !!th.desert && !!th.snow && SC.lookFor('snow').name === 'snow' && SC.lookFor(undefined).name === 'desert'
+      && CONFIG.missions.list.map((m) => m.theme).join() === 'desert,snow,desert,snow,desert,snow,desert,snow,desert,snow');
     check('폭발·연기 숫자가 config.look.fx 에 있고, 연기 기둥 수에 상한이 있다', CONFIG.look.fx.column.max <= 8 && CONFIG.look.fx.column.time >= 20 && CONFIG.look.fx.fireball.count > 0 && CONFIG.look.fx.decals <= 64);
     // 화면 요소: 코드가 찾는 id 가 index.html 에 모두 있다 (하나라도 없으면 화면이 뜨지 않는다)
     const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
@@ -2211,6 +2213,112 @@ console.log('\n[전술 지휘 — 위에서 내려다보며 여러 부대를 지
     const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
     check('게임은 전술 지휘로 시작한다 (main.js)', /createWorld\(\{[^}]*tactical: true/s.test(main) && main.includes("createTactics(world)"));
   }
+}
+
+console.log('\n[미션 10개 — 5~10 (기획서 ⑮)]');
+{
+  const { myUnits } = await import('../js/sim/core.js');
+  const { inWoods } = await import('../js/sim/map.js');
+  const L = CONFIG.missions.list;
+  const tac = (n, extra = {}) => createWorld({ mode: 'mission', mission: n, tactical: true, seed: 7, ...extra });
+  check('미션은 10개: 매복은 2·5·8, 나머지는 점령', MISSION_COUNT === 10 && L.length === 10 && L.map((m, i) => (m.kind === 'ambush' ? i + 1 : 0)).filter(Boolean).join() === '2,5,8');
+  check('뒤로 갈수록 적이 정확해지고(난이도) 보상이 커진다. 마지막 미션은 난이도 10', L.every((m, i) => i === 0 || (m.diff >= L[i - 1].diff && m.reward > L[i - 1].reward)) && L[9].diff === CONFIG.difficulty.levels);
+  check('모든 미션에 이름·설명·별 조건이 있다', L.every((m) => m.name && m.sub && m.starBonus > 0 && m.starLosses >= 1 && (m.kind === 'ambush' ? m.maxEscape >= 1 : m.starTime > 0) && m.deploy >= 4));
+  const counts = Array.from({ length: 10 }, (_, i) => { const l = missionLayout(i + 1); return l.enemies.length + l.convoy.length; });
+  check(`미션 5~10 의 적은 미션 4(12대) 이상, 상한 ${CONFIG.missions.maxEnemies}대 이하`, counts.slice(4).every((c) => c >= counts[3] - 2 && c <= CONFIG.missions.maxEnemies) && Math.max(...counts) > counts[3], counts.join(' / '));
+  {
+    const w = tac(10), M = w.mission, boss = w.enemies.find((e) => e.enemyType === 'boss');
+    check('미션 10: 보스 「요새전차」가 기지의 원 안을 지킨다 (격파해야 점령된다)', !!boss && Math.hypot(boss.x - M.base.x, boss.z - M.base.z) <= M.base.r && boss.maxHp === CONFIG.enemies.boss.hp && !!boss.ai.post
+      && w.enemies.filter((e) => e.enemyType === 'boss').length === 1 && Array.from({ length: 9 }, (_, i) => missionLayout(i + 1)).every((l) => !l.enemies.some((e) => e.type === 'boss')));
+    autoDeploy(w); startBattle(w);
+    const hp = boss.hp;
+    applyDamage(w, boss, 100, w.player.id);
+    check('보스는 한 방에 격파되지 않는다 (체력을 깎아야 한다)', boss.alive && boss.hp === hp - 100 && CONFIG.oneShot.boss === false);
+  }
+  {
+    const w6 = tac(6), w9 = tac(9);
+    for (const w of [w6, w9]) { autoDeploy(w); startBattle(w); stepWorld(w, {}, DT); }
+    const hid6 = w6.enemies.filter((e) => e.enemyType === 'heavy' && e.cover), guns = w9.enemies.filter((e) => e.enemyType === 'atgun');
+    check('미션 6: 첫 방어선의 중전차가 나무 띠에 숨어 있다 · 미션 9: 대전차포 4문이 모두 덤불숲에 숨어 있다 (쏘기 전에는 안 보인다)',
+      hid6.length >= 2 && guns.length === 4 && guns.every((g) => g.cover && inWoods(w9.woods, g.x, g.z)), `${hid6.length} · ${guns.filter((g) => g.cover).length}`);
+    const w7 = tac(7);
+    check('미션 7 시가전: 벽이 가장 많고(골목), 적 보병이 5분대', w7.walls.length > Math.max(...[1, 3, 4, 6, 9, 10].map((n) => tac(n).walls.length)) && w7.enemies.filter((e) => e.enemyType === 'inf').length === 5, `${w7.walls.length}`);
+    const l8 = missionLayout(8), gap = Math.max(...l8.convoy.map((c, i) => (i ? c.t - l8.convoy[i - 1].t : 0)));
+    check('미션 8: 적 행렬 12대가 두 무리로 나뉘어 온다 (사이가 30초 넘게 뜬다)', l8.convoy.length === 12 && gap >= 30 && L[7].maxEscape === 3, `${gap}`);
+  }
+  {
+    // 행렬이 잔해에 갇히지 않는다: 들머리를 잔해로 빙 둘러 막아도 밀고 지나간다 (예전에는 마지막 한 대가 숲에서 못 나와 미션이 끝나지 않았다)
+    const C = CONFIG.missions.convoy;
+    const trial = (jam) => {
+      const keep = C.jam;
+      C.jam = jam;
+      try {
+        const w = tac(2);
+        w.godMode = true;
+        startBattle(w);
+        w.player.x = 95; w.player.z = -95; w.player.home = { x: 95, z: -95, yaw: 0 };
+        const en = w.mission.entry;
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2, e = spawnEnemy(w, 'heavy', en.x + Math.sin(a) * 9, en.z + Math.cos(a) * 9, a + Math.PI / 2);
+          applyDamage(w, e, 99999);
+        }
+        let pushed = false;
+        const n = Math.round(150 / DT);
+        for (let i = 0; i < n && w.state === 'playing' && w.mission.escaped === 0; i++) {
+          stepWorld(w, {}, DT); w.events.length = 0;
+          if (w.enemies.some((e) => e.alive && e.pushT > 0)) pushed = true;
+        }
+        return { escaped: w.mission.escaped, pushed, far: Math.max(0, ...w.enemies.filter((e) => e.alive).map((e) => Math.hypot(e.x - en.x, e.z - en.z))) };
+      } finally { C.jam = keep; }
+    };
+    const off = trial(1e9), on = trial(C.jam);
+    check('잔해에 둘러싸인 행렬: 그냥 두면 못 나오지만(검사용), 잠깐 잔해를 밀고 지나가 길 끝까지 간다', off.escaped === 0 && !off.pushed && off.far < 14 && on.pushed && on.escaped >= 1,
+      `끈 경우 놓침 ${off.escaped} 멀리 ${off.far.toFixed(0)}m · 켠 경우 놓침 ${on.escaped} 밀기 ${on.pushed}`);
+  }
+}
+
+console.log('\n[화면 켜 두기 — 전투 중에는 폰 화면이 꺼지지 않는다]');
+{
+  const { createWakeLock } = await import('../js/wakelock.js');
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const fakeDoc = () => { const h = {}; return { visibilityState: 'visible', addEventListener: (t, f) => { h[t] = f; }, fire: (t) => h[t] && h[t]() }; };
+  const fakeNav = (fail = false) => {
+    const nav = { asked: 0, released: 0, locks: [] };
+    nav.wakeLock = { request: async (kind) => {
+      nav.asked++;
+      if (fail || kind !== 'screen') throw new Error('denied');
+      const l = { on: null, addEventListener: (t, f) => { l.on = f; }, release: async () => { nav.released++; if (l.on) l.on(); } };
+      nav.locks.push(l);
+      return l;
+    } };
+    return nav;
+  };
+  {
+    const nav = fakeNav(), doc = fakeDoc(), wl = createWakeLock(nav, doc);
+    wl.set(true); await tick();
+    check('전투가 시작되면 화면 켜 두기를 요청한다', wl.supported && wl.held && nav.asked === 1);
+    wl.set(true); await tick();
+    check('이미 켜 두었으면 다시 요청하지 않는다', nav.asked === 1);
+    // 다른 앱을 봤다가 돌아옴: 브라우저가 잠금을 풀어 버린다 → 다시 요청
+    doc.visibilityState = 'hidden'; nav.locks[0].on(); doc.fire('visibilitychange'); await tick();
+    const hiddenAsked = nav.asked;
+    doc.visibilityState = 'visible'; doc.fire('visibilitychange'); await tick();
+    check('화면을 가렸다가 돌아오면 다시 켜 둔다 (가려진 동안에는 요청하지 않는다)', hiddenAsked === 1 && nav.asked === 2 && wl.held);
+    wl.set(false); await tick();
+    check('일시정지·결과 화면에서는 풀어 준다', !wl.held && nav.released === 1);
+  }
+  {
+    const nav = fakeNav(true), doc = fakeDoc(), wl = createWakeLock(nav, doc);
+    wl.set(true); await tick();
+    const first = nav.asked;
+    doc.fire('pointerdown'); await tick();
+    check('거절당해도 게임은 멈추지 않고, 화면을 누를 때 다시 요청한다', !wl.held && first === 1 && nav.asked === 2);
+    const none = createWakeLock({}, fakeDoc());
+    none.set(true); await tick();
+    check('지원하지 않는 브라우저에서는 아무 일도 하지 않는다 (오류 없음)', none.supported === false && !none.held);
+  }
+  const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  check('게임 루프가 전투 중일 때만 화면을 켜 둔다 (main.js)', main.includes('createWakeLock()') && main.includes('wake.set(playing())'));
 }
 
 console.log(`\n결과: ${pass} 통과 / ${fail} 실패`);

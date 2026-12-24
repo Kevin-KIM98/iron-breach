@@ -14,6 +14,7 @@ import { MISSION_COUNT, placeAlly, placeNext, clearDeploy, autoDeploy, startBatt
 import { createAudio } from './audio.js';
 import { createFpsMeter, fpsLine } from './fpsmeter.js';
 import { createGuard } from './guard.js';
+import { createWakeLock } from './wakelock.js';
 
 const params = new URLSearchParams(location.search);
 const TEST = params.has('test');
@@ -68,6 +69,9 @@ function setMuted(m) {
   $('tMute').textContent = m ? '🔇' : '🔊';
   $('tMute').classList.toggle('on', m);
 }
+
+// 전투 중에는 화면이 저절로 꺼지지 않게 한다 (일시정지·결과 화면에서는 풀어 준다)
+const wake = createWakeLock();
 
 const TC = CONFIG.tactics.camera;
 // 카메라가 보는 곳: 화면 가운데의 땅 (x, z) · 거리. 처음(시작·배치 화면 뒤)에는 전장 전체를 멀리서
@@ -270,6 +274,7 @@ function tick(now) {
   const dt = Math.min(0.1, rawDt);
   last = now;
   if (shopOpen && !canShop(world)) closeShop();
+  wake.set(playing());
 
   // 키보드로 전장 이동 · 확대 (화면 오른쪽 = −x, 화면 위 = +z)
   const k = input.poll();
@@ -323,7 +328,7 @@ const fpsMeter = createFpsMeter(CONFIG.perf.fpsInterval);
 if (fpsEl) fpsEl.classList.add('show');
 // 화면 검수용 손잡이
 window.__IB = {
-  world, R, T, cam, stats, audio, guard, save,
+  world, R, T, cam, stats, audio, guard, save, wake,
   openShop, closeShop, beginBattle, showResult, openDeploy,
   command,                                             // 'all' | 'advance' | 'stop' | 'recon' | 'strike' (버튼과 같다) · 'order' = 전군 돌격 ↔ 정지
   tap(x, z) { return tapGround([x, 0, z]); },          // 전장의 땅 (x, z) 를 누른 것과 같다
